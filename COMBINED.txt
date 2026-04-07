@@ -1,0 +1,400 @@
+Go-Based Multi-Agent Trading Orchestration Kernel                                                                                                                                                       
+                                                        
+ Context
+
+ This is not a single trading bot. It is a trading operating system kernel — a central CPU that manages multiple autonomous trading agents ("hands and legs") running in parallel. Each agent can
+ independently research, validate, and execute trades, but all share portfolio state, risk budgets, price feeds, and governance rules.
+
+ The project has zero Go code today. Only design documentation exists (plan.md, vision.md, quant.txt). This plan builds the full kernel from scratch.
+
+ ---
+ Architecture: Three Inviolable Separations
+
+ 1. Brain (LLM) → advisory only, never in the money path
+ 2. Hands (deterministic Go) → 12-gate pipeline, all math, order placement
+ 3. Eyes (single goroutine) → monitors ALL agents' positions, fires exits mechanically
+
+ ---
+ Directory Structure
+
+ stockbroker-agent/
+ ├── cmd/kernel/main.go                        # Entry point: wires kernel, serves HTTP, blocks on signal
+ │
+ ├── internal/
+ │   ├── kernel/
+ │   │   ├── kernel.go                         # Kernel struct: owns all subsystems, Start()/Shutdown()
+ │   │   └── config.go                         # KernelConfig loaded from YAML
+ │   │
+ │   ├── eventbus/
+ │   │   ├── bus.go                            # EventBus: typed pub/sub over buffered channels
+ │   │   ├── types.go                          # All EventType constants + Event struct + payloads
+ │   │   └── middleware.go                     # Logging, dead-letter queue
+ │   │
+ │   ├── registry/
+ │   │   ├── registry.go                       # AgentRegistry: spawn/kill/list agents at runtime
+ │   │   ├── types.go                          # AgentConfig, AgentStatus, AgentCapability
+ │   │   └── loader.go                         # YAML config loader, factory dispatch
+ │   │
+ │   ├── agents/
+ │   │   ├── base/
+ │   │   │   ├── agent.go                      # Agent interface + BaseAgent (goroutine loop)
+ │   │   │   └── lifecycle.go                  # Start/Stop/Restart with context cancellation
+ │   │   ├── trade_execution/agent.go          # Subscribes to ThesisProposed, runs Hands pipeline
+ │   │   ├── investment_advisory/agent.go      # Calls Brain, emits ThesisProposed events
+ │   │   ├── portfolio_mgmt/agent.go
+ │   │   ├── market_research/agent.go
+ │   │   ├── risk_mgmt/agent.go
+ │   │   ├── account_mgmt/agent.go
+ │   │   ├── compliance/agent.go
+ │   │   ├── tax_planning/agent.go
+ │   │   └── financial_planning/agent.go
+ │   │
+ │   ├── brain/
+ │   │   ├── brain.go                          # Claude API client wrapper
+ │   │   ├── prompt.go                         # System prompt templates
+ │   │   └── decay.go                          # conviction × e^(-λ×hours)
+ │   │
+ │   ├── hands/
+ │   │   ├── pipeline.go                       # Orchestrates 12 gates in sequence
+ │   │   ├── gates.go                          # Each gate as a named GateFunc
+ │   │   ├── sizer.go                          # qty = floor((equity×0.01)/(entry-stop))
+ │   │   ├── friction.go                       # haircut_edge > 2×total_friction
+ │   │   └── edge.go                           # EV = (bull×p_bull)+(base×p_base)+(bear×p_bear)
+ │   │
+ │   ├── eyes/
+ │   │   ├── monitor.go                        # Single goroutine, polls all MONITORING intents (5s)
+ │   │   ├── trailing.go                       # trail_level = highest × (1 - trail_pct)
+ │   │   └── reconciler.go                     # Startup: reconcile ledger vs broker positions
+ │   │
+ │   ├── governance/
+ │   │   ├── governor.go                       # Enforces all cross-agent rules, GovernanceDecision
+ │   │   ├── sector.go                         # Sector concentration cap (max 40%)
+ │   │   ├── correlation.go                    # Pairwise correlation guard (max 0.75)
+ │   │   ├── conflict.go                       # Same stock, opposite direction → arbitrate
+ │   │   └── position_limit.go                 # Aggregate stock limit (max 20% of equity)
+ │   │
+ │   ├── circuit/
+ │   │   ├── breaker.go                        # NORMAL/CAUTIOUS/DEFENSIVE/LOCKDOWN state machine
+ │   │   └── state.go                          # RiskMode enum, thresholds, hysteresis rules
+ │   │
+ │   ├── ledger/
+ │   │   ├── ledger.go                         # OrderLedger interface
+ │   │   ├── sqlite.go                         # SQLite implementation (WAL mode)
+ │   │   ├── types.go                          # OrderIntent, OrderStatus enums
+ │   │   └── migrations/001_initial.sql        # order_intents + audit_log schema
+ │   │
+ │   ├── portfolio/
+ │   │   ├── state.go                          # PortfolioState: in-memory + broker-backed
+ │   │   ├── positions.go                      # Position aggregation across all agents
+ │   │   └── sector.go                         # Sector exposure calculator
+ │   │
+ │   ├── risk/
+ │   │   ├── allocator.go                      # RiskAllocator: per-agent budget slices
+ │   │   ├── budget.go                         # Daily risk budget, rebalance logic
+ │   │   └── state.go                          # RiskState: daily P&L, drawdown, equity peak
+ │   │
+ │   ├── pricecache/
+ │   │   ├── cache.go                          # PriceCache: thread-safe map[symbol]Quote
+ │   │   └── feed.go                           # Single WebSocket goroutine, only writer to cache
+ │   │
+ │   ├── broker/
+ │   │   ├── broker.go                         # Broker interface
+ │   │   ├── alpaca/client.go + mapper.go      # Alpaca REST + WebSocket
+ │   │   ├── kite/client.go + mapper.go        # Zerodha Kite Connect
+ │   │   └── paper/client.go                   # In-process paper broker (no external calls)
+ │   │
+ │   ├── compliance/
+ │   │   ├── engine.go                         # ComplianceEngine: runs all checks
+ │   │   ├── rules.go                          # Suitability, wash-sale, PDT, margin
+ │   │   └── audit.go                          # AuditEntry writer (append-only)
+ │   │
+ │   └── api/
+ │       ├── server.go
+ │       ├── handlers.go                       # /health /thesis /ledger /positions /circuit /agents
+ │       ├── middleware.go                      # Auth, logging, rate limiting
+ │       └── webhook.go                        # POST /webhook/{token} (TradingView)
+ │
+ ├── configs/
+ │   ├── kernel.yaml                           # DB path, broker, ports, risk thresholds
+ │   └── agents.yaml                           # All agent definitions (type, budget, capabilities)
+ │
+ ├── go.mod / go.sum
+ └── Makefile
+
+ ---
+ Core Interfaces
+
+ Agent
+
+ type Agent interface {
+     ID()           AgentID
+     Capabilities() []Capability
+     Start(ctx context.Context) error
+     Stop()
+     SetRiskBudget(budget RiskBudget)
+     RiskBudget()   RiskBudget
+     Status()       AgentStatus
+ }
+
+ EventBus
+
+ type EventBus interface {
+     Publish(event Event)
+     Subscribe(owner AgentID, eventType EventType, bufSize int) <-chan Event
+     SubscribeMulti(owner AgentID, types []EventType, bufSize int) <-chan Event
+     Unsubscribe(owner AgentID)
+ }
+
+ GovernanceLayer
+
+ type GovernanceLayer interface {
+     Evaluate(ctx context.Context, intent OrderIntent, portfolio PortfolioState) GovernanceDecision
+     OnFilled(intent OrderIntent)
+     OnClosed(intent OrderIntent)
+ }
+
+ Broker
+
+ type Broker interface {
+     PlaceOrder(ctx context.Context, req OrderRequest) (OrderResponse, error)
+     CancelOrder(ctx context.Context, brokerOrderID string) error
+     GetOrder(ctx context.Context, brokerOrderID string) (OrderResponse, error)
+     GetPositions(ctx context.Context) ([]BrokerPosition, error)
+     GetAccountInfo(ctx context.Context) (AccountInfo, error)
+     SubscribePriceFeed(ctx context.Context, symbols []string, out chan<- Quote) error
+ }
+
+ OrderLedger
+
+ type OrderLedger interface {
+     Create(intent OrderIntent) error
+     UpdateStatus(intentID string, status OrderStatus, fields map[string]any) error
+     GetByStatus(status OrderStatus) ([]OrderIntent, error)
+     GetByID(intentID string) (OrderIntent, error)
+     GetByAgentID(agentID AgentID) ([]OrderIntent, error)
+     ListAll(limit, offset int) ([]OrderIntent, error)
+ }
+
+ ---
+ Key Types
+
+ OrderStatus State Machine
+
+ CREATED → SUBMITTED → FILLED → MONITORING → EXIT_TRIGGERED → CLOSED
+                                                             → REJECTED
+                                                             → CANCELLED
+
+ RiskMode (Circuit Breaker)
+
+ NORMAL     drawdown < 3%      sizing multiplier: 1.0
+ CAUTIOUS   3–5%               sizing multiplier: 0.75
+ DEFENSIVE  5–8%               sizing multiplier: 0.50
+ LOCKDOWN   > 8%               sizing multiplier: 0.0 (no new trades)
+ Hysteresis: recovery thresholds are 1% below escalation thresholds.
+
+ 12 Hands Gates (sequential, all-or-nothing)
+
+ 1.  symbol_valid           — symbol exists in broker universe
+ 2.  market_open            — exchange is currently open
+ 3.  circuit_breaker        — RiskMode != LOCKDOWN
+ 4.  thesis_not_expired     — decayed conviction > 55
+ 5.  entry_price_in_zone    — current price within [lower, upper]
+ 6.  position_sizer         — computes PlannedQty, validates > 0
+ 7.  friction_gate          — haircut_edge > 2 × total_friction
+ 8.  buying_power           — PlannedQty × entry ≤ buying power
+ 9.  position_cap           — PlannedQty × price ≤ 20% of equity
+ 10. sector_cap             — governance: aggregate sector ≤ 40%
+ 11. correlation_guard      — governance: no correlated pair > 0.75
+ 12. conflict_check         — governance: no same-symbol opposite direction
+
+ Event Types (EventBus catalog)
+
+ thesis.proposed / thesis.accepted / thesis.rejected / thesis.expired
+ order.intent.created / order.submitted / order.filled / order.broker_rejected / order.cancelled
+ position.opened / position.updated / position.exit_triggered / position.closed
+ circuit.mode_changed / circuit.lockdown / risk.budget_exhausted
+ governance.blocked / governance.sector_cap / governance.correlation / governance.conflict
+ price.updated / price.feed_down / price.feed_restored
+ portfolio.refreshed / portfolio.equity_changed
+ agent.spawned / agent.stopped / agent.crashed / agent.budget_updated
+ kernel.started / kernel.shutdown / kernel.reconciled
+
+ ---
+ Kernel Boot Sequence (strict dependency order)
+
+ Phase 1 — Storage
+   1. Open SQLite (WAL mode), run migrations
+   2. Start audit log writer
+
+ Phase 2 — Market connectivity
+   3. Instantiate Broker (paper/alpaca/kite from config)
+   4. Start PriceCache + WebSocket feed goroutine
+   5. Subscribe to symbols currently MONITORING in ledger
+
+ Phase 3 — Core state
+   6. Initialize PortfolioState, call Refresh() from broker
+   7. Initialize RiskState with equity from portfolio
+   8. Initialize RiskAllocator, distribute initial budgets
+
+ Phase 4 — Safety systems
+   9. Start CircuitBreaker (subscribes to EventEquityChanged)
+   10. Start GovernanceLayer
+
+ Phase 5 — Event infrastructure
+   11. Start EventBus dispatch goroutine
+
+ Phase 6 — Position recovery (CRITICAL: before agents start)
+   12. Eyes.Reconciler: fetch broker positions, cross-check ledger
+   13. Anomalies: mark ghost positions CLOSED, log orphans
+   14. Start Eyes monitor goroutine (5-second poll)
+
+ Phase 7 — Agent layer
+   15. Load agents.yaml, spawn each enabled agent via Registry
+   16. Each agent subscribes to its events on the bus
+
+ Phase 8 — API
+   17. Start HTTP server
+
+ ---
+ Eyes Design (critical invariants)
+
+ - Eyes polls ledger.GetByStatus(MONITORING) every 5s — does NOT use EventBus for discovery
+ - Missing price in cache → skip position this tick (never exit on stale/missing data)
+ - Stop-loss exit → market order (speed over price)
+ - Take-profit exit → limit order (price discipline)
+ - Eyes has NO reference to Brain — architecturally impossible to consult LLM before exit
+ - Emits EventExitTriggered BEFORE placing broker order (all subscribers react atomically)
+
+ ---
+ Risk Allocator
+
+ Each agent gets a RiskBudget:
+ - AllocatedEquityUSD — their capital slice
+ - MaxDailyLossUSD — their loss limit
+ - SizingMultiplier — set by circuit breaker (1.0 / 0.75 / 0.50 / 0.0)
+ - MaxOpenPositions — concurrency limit
+
+ Rebalance triggers: daily market open + EventCircuitModeChanged. Circuit mode change updates all agents' SizingMultiplier without agents needing to know the current mode.
+
+ ---
+ Dependencies to Add
+
+ github.com/mattn/go-sqlite3                   v1.14.22   # SQLite (CGO) — OR
+ modernc.org/sqlite                            v1.29.0    # SQLite (pure Go, no CGO)
+ github.com/go-chi/chi/v5                      v5.1.0     # HTTP router
+ github.com/alpacahq/alpaca-trade-api-go/v3    v3.6.0     # Alpaca broker
+ github.com/gorilla/websocket                  v1.5.3     # WebSocket
+ github.com/anthropics/anthropic-sdk-go        v0.2.0-alpha.12  # Claude Brain
+ github.com/stretchr/testify                   v1.9.0     # Testing
+
+ ---
+ Build Phases
+
+ Phase 1: Bare Kernel (Week 1)
+
+ Goal: Process starts, logs, serves GET /health, shuts down cleanly.
+ - cmd/kernel/main.go — signal handling, config load
+ - internal/kernel/config.go + kernel.go — boot skeleton
+ - internal/eventbus/bus.go + types.go — no-op bus
+ - internal/ledger/sqlite.go + migrations
+ - internal/api/server.go + handlers.go — GET /health
+ - configs/kernel.yaml
+
+ Checkpoint: go run ./cmd/kernel starts. curl /health → 200. Ctrl-C shuts down cleanly.
+
+ ---
+ Phase 2: Broker + Price Feed + Single Thesis Flow (Week 2)
+
+ Goal: Submit a thesis via POST /thesis, Hands runs gates 1–5, paper broker fills, ledger records it.
+ - internal/pricecache/cache.go + feed.go
+ - internal/broker/broker.go (interface) + paper/client.go
+ - internal/broker/alpaca/client.go
+ - internal/portfolio/state.go + positions.go
+ - internal/risk/state.go
+ - internal/circuit/breaker.go + state.go
+ - internal/hands/sizer.go + gates 1–5 in gates.go
+ - internal/api/handlers.go — POST /thesis, GET /ledger, GET /positions
+
+ Checkpoint: Submit thesis via curl → see it in ledger as SUBMITTED → FILLED.
+
+ ---
+ Phase 3: Eyes + Crash Recovery (Week 3)
+
+ Goal: Eyes fires stop-loss/trailing-stop exits. Kill/restart server, Eyes re-attaches to open positions.
+ - internal/eyes/monitor.go — full evaluation loop
+ - internal/eyes/trailing.go
+ - internal/eyes/reconciler.go
+ - internal/hands/gates.go — complete gates 6–12
+ - internal/hands/friction.go + edge.go
+
+ Checkpoint: Open paper position → Eyes logs trail updates every 5s → drop paper price below stop → ledger shows EXIT_TRIGGERED → CLOSED. Kill server with open position → restart → Eyes re-attaches.
+
+ ---
+ Phase 4: Agent Registry + EventBus + Governance (Week 4)
+
+ Goal: Two agents coexist. Governance blocks conflicts and sector breaches.
+ - internal/registry/registry.go + types.go + loader.go
+ - internal/agents/base/agent.go + lifecycle.go
+ - internal/agents/trade_execution/agent.go
+ - internal/governance/ — all 4 governance rules
+ - internal/risk/allocator.go + budget.go
+ - internal/eventbus/middleware.go
+ - configs/agents.yaml
+ - internal/api/handlers.go — GET /agents, POST /agents, DELETE /agents/{id}
+
+ Checkpoint: Two agents running. Submit conflicting theses → EventConflictDetected in logs, one blocked. GET /circuit returns current mode.
+
+ ---
+ Phase 5: Brain + Alpha Decay + TradingView Webhook (Week 5)
+
+ Goal: Investment advisory agent generates theses via Claude. TradingView webhooks auto-submit signals. Alpha decay expires stale theses.
+ - internal/brain/brain.go + prompt.go + decay.go
+ - internal/agents/investment_advisory/agent.go
+ - internal/api/webhook.go — POST /webhook/{token}
+
+ Checkpoint: POST to /webhook with TradingView-format JSON → parsed into Thesis → flows through Hands → paper fill. Call advisory agent → Claude generates thesis with conviction score.
+
+ ---
+ Phase 6: Full Agent Suite + Compliance + Hardening (Week 6)
+
+ Goal: All 9 agents running. Compliance enforces wash-sale/PDT. Full audit trail. Kite broker support.
+ - Remaining 7 agent implementations
+ - internal/compliance/engine.go + rules.go + audit.go
+ - internal/broker/kite/client.go
+ - internal/api/middleware.go — auth, rate limiting
+ - Paginated GET /ledger, filtered GET /positions
+
+ Checkpoint: All 9 agents active. PDT violation attempt → compliance blocks. Audit table has every action. Swap broker config to kite → Kite client routes orders.
+
+ ---
+ Verification Plan
+
+ Per phase, test in this order:
+ 1. Unit test each package in isolation (mock interfaces)
+ 2. Integration test against paper broker (real Alpaca sandbox)
+ 3. Crash test: kill process with open positions, verify reconciliation on restart
+ 4. Multi-agent test: 3+ agents, simultaneous theses, verify governance
+ 5. Circuit breaker test: inject drawdown > 8%, verify LOCKDOWN, verify no new trades placed
+
+ ---
+ Critical Design Decisions
+
+ ┌──────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┐
+ │                       Decision                       │                                  Rationale                                   │
+ ├──────────────────────────────────────────────────────┼──────────────────────────────────────────────────────────────────────────────┤
+ │ EventBus for all inter-component comms               │ Decouples crash domains; Brain crash doesn't stall Hands                     │
+ ├──────────────────────────────────────────────────────┼──────────────────────────────────────────────────────────────────────────────┤
+ │ Eyes polls ledger, not EventBus                      │ Crash-safe: Eyes rediscovers positions without event replay                  │
+ ├──────────────────────────────────────────────────────┼──────────────────────────────────────────────────────────────────────────────┤
+ │ Governance runs synchronously in Hands (gates 10-12) │ Atomic accept/reject before any broker call                                  │
+ ├──────────────────────────────────────────────────────┼──────────────────────────────────────────────────────────────────────────────┤
+ │ One Broker instance shared by all agents             │ Agents never hold credentials; swapping brokers is a config change           │
+ ├──────────────────────────────────────────────────────┼──────────────────────────────────────────────────────────────────────────────┤
+ │ SQLite over PostgreSQL for ledger                    │ < 50 writes/minute, no external process, full ACID, trivial crash recovery   │
+ ├──────────────────────────────────────────────────────┼──────────────────────────────────────────────────────────────────────────────┤
+ │ Circuit breaker sets SizingMultiplier on budgets     │ Agents never inspect circuit mode; multiplier is auto-applied by Hands sizer │
+ ├──────────────────────────────────────────────────────┼──────────────────────────────────────────────────────────────────────────────┤
+ │ Eyes has no Brain reference                          │ Architecturally impossible to consult LLM before exit fires                  │
+ ├──────────────────────────────────────────────────────┼──────────────────────────────────────────────────────────────────────────────┤
+ │ One PriceCache writer (feed.go)                      │ Eliminates data races without per-symbol locking                             │
+ └──────────────────────────────────────────────────────┴──────────────────────────────────────────────────────────────────────────────┘

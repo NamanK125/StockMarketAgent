@@ -1,0 +1,632 @@
+================================================================================
+TRADING OPERATING SYSTEM KERNEL — PHASE 1 PROGRESSION
+Project: stockbroker-agent
+Author: Naman Kothari
+Date Started: 2026-04-07
+Current Phase: 1 (Bare Kernel)
+Duration: ~1 week
+================================================================================
+
+PROJECT CONTEXT
+================================================================================
+
+This is NOT a single trading bot. This is a **central CPU kernel** that manages
+multiple autonomous trading agents ("hands and legs") running in parallel.
+
+Architecture Principle:
+  Brain (LLM)              → Advisory only, never in money path
+  Hands (deterministic Go) → 12-gate validation pipeline, order placement
+  Eyes (single goroutine)  → Monitors ALL positions, fires exits mechanically
+
+Multi-Agent Model:
+  - Each agent is an independent goroutine
+  - All agents share: portfolio state, risk budgets, price feeds, governance rules
+  - All communication via EventBus (not direct function calls)
+  - Eyes monitors all agents' positions, not just its own
+
+Technology Stack:
+  Language:        Go 1.25+
+  Storage:         SQLite (WAL mode)
+  Routing:         chi/v5 HTTP router
+  Broker:          Alpaca Paper Trading (Phase 1)
+  Event System:    Typed channels + central dispatch goroutine
+  Config:          YAML (kernel.yaml, agents.yaml)
+
+================================================================================
+PHASE 1: BARE KERNEL IMPLEMENTATION
+================================================================================
+
+Goal: Get a process that starts, logs configuration, serves GET /health,
+       maintains graceful shutdown on Ctrl-C.
+
+Duration: 1 week
+Checkpoint: `go run ./cmd/kernel` starts cleanly. `curl http://localhost:8080/health` returns 200.
+
+Why This Matters:
+  - Establishes project structure before complexity
+  - Sets up build/test infrastructure
+  - Validates config loading (YAML)
+  - Proves goroutine lifecycle management works
+  - Foundation for all subsequent phases
+
+================================================================================
+PHASE 1 IMPLEMENTATION SEQUENCE (DO IN THIS ORDER)
+================================================================================
+
+STEP 1.1: Go Project Initialization
+-----------------------------------
+Location: /home/naman/Desktop/StockMarketTool/
+
+Actions:
+  [ ] Create cmd/kernel/main.go
+  [ ] Create cmd/kernel/flags.go (flag parsing)
+  [ ] Create Makefile with: build, run, test, clean targets
+  [ ] Update go.mod with Phase 1 dependencies
+  [ ] Create .gitignore (exclude *.db, logs/, build/)
+  [ ] Create initial README.md with quickstart
+
+Dependencies to Add (go.mod):
+  require (
+      github.com/google/uuid v1.6.0       (existing)
+      gopkg.in/yaml.v3 v3.0.1             (existing)
+      github.com/mattn/go-sqlite3 v1.14.22
+      github.com/go-chi/chi/v5 v5.1.0
+      golang.org/x/exp/slog              (logging, built-in Go 1.21+)
+  )
+
+Files to Create:
+  ✓ cmd/kernel/main.go                 [~150 lines]
+  ✓ cmd/kernel/flags.go                [~40 lines]
+  ✓ Makefile                           [~30 lines]
+  ✓ .gitignore                         [~15 lines]
+
+Expected Output:
+  $ go mod tidy
+  $ make build
+  $ ./build/stockbroker-agent --help
+  Usage: stockbroker-agent [options]
+    -config string
+        path to kernel.yaml (default "configs/kernel.yaml")
+    -log-level string
+        DEBUG|INFO|WARN|ERROR (default "INFO")
+    -port int
+        HTTP server port (default 8080)
+
+
+STEP 1.2: Configuration System (YAML Loading)
+----------------------------------------------
+Purpose: Load kernel.yaml, populate KernelConfig struct, validate required fields.
+
+Files to Create:
+  ✓ internal/kernel/config.go          [~100 lines]
+  ✓ configs/kernel.yaml                [~30 lines]
+
+config.go Responsibilities:
+  - Type KernelConfig struct with all fields (db_path, broker, http_port, etc.)
+  - Function LoadConfig(path string) (*KernelConfig, error)
+  - Validation: required fields, path existence, port range
+  - Logging: log every field on startup
+
+configs/kernel.yaml Template:
+  kernel:
+    db_path: "./data/ledger.db"
+    broker: "paper"
+    http_port: 8080
+    webhook_token: "change-me-before-production"
+
+  risk:
+    max_daily_drawdown_pct: 0.08
+    circuit_hysteresis_pct: 0.01
+
+  eyes:
+    poll_interval_seconds: 5
+
+  logging:
+    level: "INFO"
+    format: "json"  # or "text"
+
+Expected Output:
+  $ go run ./cmd/kernel -config configs/kernel.yaml
+  INFO  [kernel] Loaded config from configs/kernel.yaml
+  INFO  [kernel] db_path=./data/ledger.db broker=paper http_port=8080
+
+  (blocks, waiting for Ctrl-C)
+
+
+STEP 1.3: Logging Infrastructure
+---------------------------------
+Purpose: Structured logging (JSON) with request IDs, component tracking.
+
+Files to Create:
+  ✓ internal/log/logger.go             [~80 lines]
+  ✓ internal/log/context.go            [~40 lines]
+
+logger.go Responsibilities:
+  - Global logger instance (slog with JSON handler)
+  - Functions: Info(), Debug(), Warn(), Error() with context
+  - Request ID tagging (ctx.RequestID → all logs for that request)
+  - Component tag (ctx.Component → "kernel", "api", "broker", etc.)
+
+Usage Pattern:
+  ctx := log.WithComponent(context.Background(), "kernel")
+  log.Info(ctx, "system started")
+  // Output: {"timestamp":"2026-04-07T...", "level":"INFO", "component":"kernel", "msg":"system started"}
+
+Expected Output:
+  Structured JSON logs, one per line, parseable by log aggregators.
+
+
+STEP 1.4: Ledger Types and Storage Interface
+---------------------------------------------
+Purpose: Define OrderIntent/OrderStatus types, create SQLite interface (no impl yet).
+
+Files to Create:
+  ✓ internal/ledger/types.go           [~150 lines]
+  ✓ internal/ledger/ledger.go          [~50 lines - interface only]
+  ✓ internal/ledger/migrations.sql     [~30 lines]
+
+types.go Defines:
+  - OrderStatus enum: CREATED, SUBMITTED, FILLED, MONITORING, EXIT_TRIGGERED, CLOSED, REJECTED, CANCELLED
+  - OrderIntent struct with all fields from plan.md (intent_id, agent_id, symbol, direction, qty, etc.)
+  - ExitReason enum: STOP_LOSS, TAKE_PROFIT, TRAILING_STOP, MANUAL, THESIS_EXPIRY, CIRCUIT_BREAKER
+  - Timestamp handling (created_at, submitted_at, filled_at, closed_at, updated_at)
+
+ledger.go Defines (interface only, no impl):
+  type OrderLedger interface {
+      Create(intent OrderIntent) error
+      UpdateStatus(intentID string, status OrderStatus, fields map[string]any) error
+      GetByStatus(status OrderStatus) ([]OrderIntent, error)
+      GetByID(intentID string) (OrderIntent, error)
+      GetByAgentID(agentID string) ([]OrderIntent, error)
+      ListAll(limit, offset int) ([]OrderIntent, error)
+  }
+
+migrations.sql (SQLite):
+  CREATE TABLE order_intents (
+      intent_id           TEXT PRIMARY KEY,
+      agent_id            TEXT NOT NULL,
+      thesis_id           TEXT NOT NULL,
+      symbol              TEXT NOT NULL,
+      direction           TEXT NOT NULL,
+      status              TEXT NOT NULL DEFAULT 'CREATED',
+      planned_qty         REAL NOT NULL,
+      filled_qty          REAL NOT NULL DEFAULT 0,
+      avg_entry_price     REAL NOT NULL DEFAULT 0,
+      stop_loss_price     REAL NOT NULL,
+      trailing_stop_pct   REAL NOT NULL DEFAULT 0,
+      trailing_stop_level REAL NOT NULL DEFAULT 0,
+      highest_since_entry REAL NOT NULL DEFAULT 0,
+      broker_order_id     TEXT,
+      exit_reason         TEXT,
+      avg_exit_price      REAL NOT NULL DEFAULT 0,
+      realized_pnl_usd    REAL NOT NULL DEFAULT 0,
+      risk_ratio_actual   REAL NOT NULL DEFAULT 0,
+      created_at          DATETIME NOT NULL,
+      submitted_at        DATETIME,
+      filled_at           DATETIME,
+      closed_at           DATETIME,
+      updated_at          DATETIME NOT NULL
+  );
+
+  CREATE TABLE audit_log (
+      entry_id        TEXT PRIMARY KEY,
+      timestamp       DATETIME NOT NULL,
+      agent_id        TEXT NOT NULL,
+      action          TEXT NOT NULL,
+      intent_id       TEXT,
+      decision        TEXT NOT NULL,
+      reason          TEXT,
+      risk_level      TEXT
+  );
+
+Expected Output:
+  Types compile. Interface is ready for implementation in Phase 2.
+
+
+STEP 1.5: Event Bus (Core Nervous System)
+------------------------------------------
+Purpose: Implement the EventBus. All inter-component comms go through here.
+
+Files to Create:
+  ✓ internal/eventbus/types.go         [~150 lines]
+  ✓ internal/eventbus/bus.go           [~150 lines]
+  ✓ internal/eventbus/middleware.go    [~50 lines]
+
+types.go Defines:
+  - EventType enum (all event types from plan: thesis.proposed, order.submitted, etc.)
+  - Event struct: ID, Type, Source (AgentID), Timestamp, Payload
+  - Payload types:
+      ThesisProposedPayload
+      OrderSubmittedPayload
+      PositionOpenedPayload
+      CircuitModeChangedPayload
+      (many more...)
+
+  Partial payload list for Phase 1 (only needed to compile):
+    - EventThesisProposed      → ThesisProposedPayload
+    - EventOrderSubmitted      → OrderSubmittedPayload
+    - EventCircuitModeChanged  → CircuitModePayload
+    - EventKernelStarted       → nil
+
+bus.go Implements:
+  type busImpl struct {
+      subscribers map[AgentID]map[EventType][]chan Event
+      eventChan   chan Event
+      mu          sync.RWMutex
+  }
+
+  Methods:
+    - Publish(event Event)
+    - Subscribe(owner AgentID, eventType EventType, bufSize int) <-chan Event
+    - SubscribeMulti(owner AgentID, types []EventType, bufSize int) <-chan Event
+    - Unsubscribe(owner AgentID)
+    - Start() — boots the dispatch goroutine
+    - Stop()  — graceful shutdown
+
+  Dispatch Logic:
+    - Single goroutine reads from eventChan
+    - Fan-out to all subscribers for that event type
+    - Non-blocking sends (drops to dead-letter if subscriber buffer full)
+    - Logs dropped events
+
+middleware.go Provides:
+  - Logging middleware (log every event on publish)
+  - Dead-letter queue (track dropped events)
+  - Metrics middleware (event count per type)
+
+Expected Output:
+  EventBus can be tested in isolation:
+    - Create bus, spawn 2 subscribers
+    - Publish event
+    - Verify both subscribers receive it
+    - Unsubscribe one
+    - Publish another event
+    - Verify only remaining subscriber gets it
+
+
+STEP 1.6: HTTP API Server (GET /health)
+----------------------------------------
+Purpose: Set up chi router, register /health endpoint, bind to configured port.
+
+Files to Create:
+  ✓ internal/api/server.go             [~80 lines]
+  ✓ internal/api/handlers.go           [~30 lines]
+
+server.go Implements:
+  type Server struct {
+      router *chi.Mux
+      kernel *Kernel  // holds reference to kernel
+  }
+
+  Methods:
+    - NewServer(kernel *Kernel) *Server
+    - Start(addr string) error — boots HTTP server
+    - Stop() error — graceful shutdown
+    - Router() *chi.Mux
+
+handlers.go Implements:
+  - GET /health → returns {"status":"ok", "timestamp":"2026-04-07T..."}
+  - GET /version → returns {"version":"0.1.0-phase1", "kernel":"1.0"}
+
+Expected Output:
+  $ curl http://localhost:8080/health
+  {"status":"ok","timestamp":"2026-04-07T12:34:56Z"}
+
+
+STEP 1.7: Kernel Orchestrator (Wiring Everything)
+--------------------------------------------------
+Purpose: The Kernel struct ties everything together. Boot sequence, lifecycle.
+
+Files to Create:
+  ✓ internal/kernel/kernel.go          [~200 lines]
+
+kernel.go Implements:
+  type Kernel struct {
+      config     *KernelConfig
+      logger     *slog.Logger
+      eventBus   EventBus
+      ledger     OrderLedger        // interface, not impl yet
+      apiServer  *api.Server
+      ctx        context.Context
+      cancel     context.CancelFunc
+  }
+
+  Methods:
+    - NewKernel(cfg *KernelConfig) (*Kernel, error)
+    - Start(ctx context.Context) error
+      • Boot sequence (see plan: 17 phases, but Phase 1 only does 1-2 key ones)
+      • For Phase 1: just DB, EventBus, API server
+      • Subscribe kernel to EventBus
+      • Log startup complete
+    - Shutdown(timeout time.Duration) error
+      • Graceful shutdown
+      • Stop API server
+      • Stop EventBus
+      • Close DB
+      • Log shutdown complete
+    - EventBus() EventBus
+    - Ledger() OrderLedger
+
+Boot Sequence (Phase 1 only):
+    1. Log: "Starting kernel..."
+    2. Open SQLite file (create if not exists)
+    3. Run migrations
+    4. Create EventBus, start it
+    5. Create API Server
+    6. Subscribe kernel to EventBus for system events
+    7. Emit EventKernelStarted
+    8. Start API Server on configured port
+    9. Log: "Kernel started successfully"
+    10. Block (return Start() only when context is canceled or error)
+
+Expected Output:
+  $ go run ./cmd/kernel
+  INFO  [kernel] Starting kernel...
+  INFO  [kernel] Opened SQLite at ./data/ledger.db
+  INFO  [kernel] Ran migrations (0 changes)
+  INFO  [kernel] EventBus started
+  INFO  [kernel] API Server listening on :8080
+  INFO  [kernel] Kernel started successfully
+
+  $ curl http://localhost:8080/health
+  {"status":"ok"}
+
+  $ Ctrl+C
+  INFO  [kernel] Shutting down...
+  INFO  [kernel] Stopped API server
+  INFO  [kernel] Stopped EventBus
+  INFO  [kernel] Closed SQLite
+  INFO  [kernel] Shutdown complete
+
+
+STEP 1.8: cmd/kernel/main.go Integration
+------------------------------------------
+Purpose: Tie main.go → flag parsing → config load → kernel boot → signal handling.
+
+main.go Flow:
+  1. Parse flags (-config, -log-level, -port)
+  2. Load config from YAML
+  3. Initialize logger
+  4. Create Kernel
+  5. Handle signals (SIGINT, SIGTERM)
+  6. Start Kernel (blocks)
+  7. On signal: call Shutdown(5 seconds timeout)
+  8. Exit
+
+Expected Output:
+  $ go run ./cmd/kernel
+  INFO  [kernel] Loaded config from configs/kernel.yaml
+  INFO  [kernel] Starting kernel...
+  INFO  [kernel] EventBus started
+  INFO  [kernel] API Server listening on :8080
+  INFO  [kernel] Kernel started successfully
+  (blocks, waiting for Ctrl+C or system signal)
+
+  $ Ctrl+C
+  INFO  [kernel] Received signal: interrupt
+  INFO  [kernel] Shutting down gracefully...
+  INFO  [kernel] Stopped API server
+  INFO  [kernel] Stopped EventBus
+  INFO  [kernel] Closed SQLite
+  INFO  [kernel] Shutdown complete
+  $ (exit code 0)
+
+
+STEP 1.9: Unit Tests for Phase 1
+---------------------------------
+Files to Create:
+  ✓ internal/eventbus/bus_test.go      [~80 lines]
+  ✓ internal/kernel/config_test.go     [~50 lines]
+  ✓ internal/log/logger_test.go        [~40 lines]
+
+Tests to Implement:
+  - EventBus: publish/subscribe, multiple subscribers, unsubscribe
+  - Config: load from YAML, missing file error, invalid port error
+  - Kernel: boot/shutdown sequence, timing
+  - API: GET /health returns 200 with correct JSON
+
+Run:
+  $ make test
+  $ go test ./internal/...
+
+Expected Output:
+  ok      stockbroker-agent/internal/eventbus      0.234s
+  ok      stockbroker-agent/internal/kernel        0.145s
+  ok      stockbroker-agent/internal/log           0.098s
+  ok      stockbroker-agent/internal/api           0.167s
+
+  ?       stockbroker-agent/cmd/kernel             (no test files)
+
+
+STEP 1.10: Integration Test (Process Lifecycle)
+------------------------------------------------
+Files to Create:
+  ✓ test/integration/phase1_test.go    [~120 lines]
+
+Integration Test Flow:
+  1. Spawn kernel process (go run ./cmd/kernel)
+  2. Wait for API to be ready (poll /health until 200)
+  3. Issue GET /health, assert response is correct
+  4. Send SIGINT to process
+  5. Assert process exits cleanly (exit code 0)
+  6. Assert logs contain startup and shutdown messages
+  7. Assert SQLite file was created
+  8. Clean up: remove test DB file
+
+Run:
+  $ make test-integration
+
+Expected Output:
+  ok      stockbroker-agent/test/integration       1.234s
+
+
+STEP 1.11: Documentation & Makefile
+------------------------------------
+Files to Create:
+  ✓ Makefile                           (updated with all targets)
+  ✓ README.md                          (Phase 1 quickstart)
+  ✓ docs/PHASE_1.md                    (this file, reformatted)
+
+Makefile Targets:
+  make build              → go build -o ./build/stockbroker-agent ./cmd/kernel
+  make run                → go run ./cmd/kernel -config configs/kernel.yaml
+  make test               → go test ./...
+  make test-integration   → go test -v -tags=integration ./test/...
+  make clean              → rm -rf ./build/ ./data/*.db
+  make watch              → (optional: entr-based hot reload)
+
+Expected Output:
+  $ make build
+  $ make run
+  INFO  [kernel] Kernel started successfully
+
+  $ make test
+  ok      stockbroker-agent/internal/eventbus      0.234s
+  ok      stockbroker-agent/internal/kernel        0.145s
+  ...
+
+================================================================================
+PHASE 1 COMPLETION CHECKLIST
+================================================================================
+
+Code:
+  [ ] cmd/kernel/main.go          — entry point, signal handling
+  [ ] cmd/kernel/flags.go          — flag parsing
+  [ ] internal/kernel/config.go    — YAML loading
+  [ ] internal/kernel/kernel.go    — orchestrator
+  [ ] internal/log/logger.go       — structured logging
+  [ ] internal/log/context.go      — context helpers
+  [ ] internal/eventbus/types.go   — event type definitions
+  [ ] internal/eventbus/bus.go     — EventBus implementation
+  [ ] internal/eventbus/middleware.go — logging, dead-letter
+  [ ] internal/ledger/types.go     — OrderIntent, OrderStatus
+  [ ] internal/ledger/ledger.go    — OrderLedger interface
+  [ ] internal/ledger/migrations.sql — SQLite schema
+  [ ] internal/api/server.go       — HTTP server setup
+  [ ] internal/api/handlers.go     — /health, /version endpoints
+
+Config:
+  [ ] configs/kernel.yaml          — kernel config template
+  [ ] .gitignore                   — exclude *.db, build/, logs/
+
+Build:
+  [ ] go.mod                       — updated with Phase 1 deps
+  [ ] Makefile                     — build/run/test targets
+  [ ] go.sum                       — dependency lock (generated)
+
+Tests:
+  [ ] internal/eventbus/bus_test.go
+  [ ] internal/kernel/config_test.go
+  [ ] internal/log/logger_test.go
+  [ ] internal/api/handlers_test.go
+  [ ] test/integration/phase1_test.go
+
+Docs:
+  [ ] README.md                    — Phase 1 quickstart
+  [ ] docs/ARCHITECTURE.md         — high-level design
+  [ ] This file: PHASE_1_PROGRESSION.txt
+
+================================================================================
+PHASE 1 SUCCESS CRITERIA
+================================================================================
+
+Functional:
+  ✓ `go run ./cmd/kernel` starts without errors
+  ✓ `curl http://localhost:8080/health` returns 200 with {"status":"ok"}
+  ✓ `curl http://localhost:8080/version` returns 200 with version info
+  ✓ Ctrl+C triggers graceful shutdown (all logs appear, exit code 0)
+  ✓ SQLite file created at ./data/ledger.db with correct schema
+  ✓ All JSON logs are valid, parseable
+
+Code Quality:
+  ✓ All code compiles with `go build ./...`
+  ✓ All tests pass: `go test ./...`
+  ✓ No race conditions: `go test -race ./...`
+  ✓ No linting errors: `golangci-lint run ./...` (optional but recommended)
+
+Documentation:
+  ✓ README.md explains how to build and run
+  ✓ All public functions have godoc comments
+  ✓ Configuration options documented in kernel.yaml
+
+Artifacts:
+  ✓ ./build/stockbroker-agent binary (executable)
+  ✓ ./data/ledger.db (SQLite database, auto-created)
+  ✓ logs/ directory (optional, for file-based logs)
+
+Readiness for Phase 2:
+  ✓ EventBus is solid (will not need to rewrite in Phase 2)
+  ✓ Config system is extensible (can add broker config without refactoring)
+  ✓ Ledger interface is ready for SQLite implementation
+  ✓ API server framework is ready for new endpoints
+
+================================================================================
+ESTIMATED TIMELINE
+================================================================================
+
+Step 1.1 (Project Init):          2 hours
+Step 1.2 (Config):                2 hours
+Step 1.3 (Logging):               1.5 hours
+Step 1.4 (Ledger Types):          1.5 hours
+Step 1.5 (EventBus):              3 hours
+Step 1.6 (API Server):            1 hour
+Step 1.7 (Kernel Orchestrator):   3 hours
+Step 1.8 (main.go Integration):   1 hour
+Step 1.9 (Unit Tests):            2 hours
+Step 1.10 (Integration Tests):    1.5 hours
+Step 1.11 (Docs & Makefile):      1 hour
+
+Total: ~20 hours (2-3 days of focused work)
+
+================================================================================
+CRITICAL NOTES FOR PHASE 1
+================================================================================
+
+1. SQLite Usage:
+   - Use `mattn/go-sqlite3` for Phase 1 (requires CGO_ENABLED=1)
+   - Alternative: `modernc.org/sqlite` (pure Go, no CGO)
+   - WAL mode recommended: `PRAGMA journal_mode=WAL`
+   - Connection pooling: use sql.OpenDB with custom driver
+
+2. Goroutine Safety:
+   - EventBus dispatch runs in one goroutine (no concurrent writes to channels)
+   - Kernel lifecycle protected by sync.Mutex
+   - Test with `go test -race ./...` to catch data races
+
+3. Graceful Shutdown:
+   - Use context.CancelFunc to signal all goroutines
+   - Give them timeout to drain work (e.g., 5 seconds)
+   - Log each step of shutdown
+
+4. Logging:
+   - Structured JSON logging (not printf-style)
+   - Every log includes: timestamp, level, component, message
+   - Request ID propagation (ctx value, not function parameter)
+
+5. Error Handling:
+   - All errors wrapped with context (e.g., `fmt.Errorf("failed to load config: %w", err)`)
+   - Never log and return error (choose one)
+   - API endpoints return JSON error responses
+
+================================================================================
+PHASE 2 PREVIEW (what comes next)
+================================================================================
+
+Once Phase 1 is solid (all tests passing, clean shutdown):
+
+Phase 2 Goal: Submit a trading thesis via POST /thesis, run it through Hands
+              gates 1-5 (symbol validation, entry price check, sizer), place
+              a paper order, record it in the ledger.
+
+New Components Needed:
+  - Broker interface + paper/alpaca implementations
+  - PriceCache (in-memory quote store)
+  - Portfolio state management
+  - RiskState tracking
+  - Circuit breaker (state machine)
+  - Hands validation pipeline (gates 1-5)
+  - HTTP endpoint: POST /thesis, GET /ledger, GET /positions
+
+This will take another week (~Week 2 of development).
+
+================================================================================

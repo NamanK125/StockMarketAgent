@@ -1,59 +1,44 @@
-.PHONY: build run test lint clean help
+.PHONY: build run test test-integration clean help
 
-BUILD_DIR=./build
 BINARY_NAME=stockbroker-agent
-MAIN_PATH=./cmd/server
+BUILD_DIR=./build
+DATA_DIR=./data
+MAIN_PATH=./cmd/kernel
 
-## build: Compile the binary
-build:
-	@echo "Building $(BINARY_NAME)..."
-	@mkdir -p $(BUILD_DIR)
-	@go build -o $(BUILD_DIR)/$(BINARY_NAME) $(MAIN_PATH)
-
-## run: Build and run the server
-run: build
-	@echo "Running $(BINARY_NAME)..."
-	@$(BUILD_DIR)/$(BINARY_NAME)
-
-## test: Run all tests
-test:
-	@echo "Running tests..."
-	@go test -v -cover ./...
-
-## test-short: Run tests without verbose output
-test-short:
-	@go test ./...
-
-## bench: Run benchmarks
-bench:
-	@echo "Running benchmarks..."
-	@go test -bench=. -benchmem ./...
-
-## lint: Run linter
-lint:
-	@echo "Linting code..."
-	@golangci-lint run ./... || true
-	@go fmt ./...
-	@go vet ./...
-
-## mod-tidy: Clean up go.mod
-mod-tidy:
-	@echo "Tidying modules..."
-	@go mod tidy
-
-## mod-download: Download modules
-mod-download:
-	@echo "Downloading modules..."
-	@go mod download
-
-## clean: Remove build artifacts
-clean:
-	@echo "Cleaning build artifacts..."
-	@rm -rf $(BUILD_DIR)
-
-## help: Show this help message
 help:
-	@echo "Usage: make [target]"
-	@echo ""
-	@echo "Targets:"
-	@sed -n 's/^##//p' ${MAKEFILE_LIST} | column -t -s ':' | sed -e 's/^/ /'
+	@echo "Available targets:"
+	@echo "  make build              - Compile binary to ./build/$(BINARY_NAME)"
+	@echo "  make run                - Run kernel with default config"
+	@echo "  make run-debug          - Run kernel with DEBUG log level"
+	@echo "  make test               - Run all unit tests"
+	@echo "  make test-race          - Run tests with race detector"
+	@echo "  make test-integration   - Run integration tests"
+	@echo "  make clean              - Remove build artifacts and data files"
+	@echo "  make help               - Show this help message"
+
+build:
+	@mkdir -p $(BUILD_DIR)
+	go build -o $(BUILD_DIR)/$(BINARY_NAME) $(MAIN_PATH)
+	@echo "Built: $(BUILD_DIR)/$(BINARY_NAME)"
+
+run: build
+	./$(BUILD_DIR)/$(BINARY_NAME) -config configs/kernel.yaml
+
+run-debug: build
+	./$(BUILD_DIR)/$(BINARY_NAME) -config configs/kernel.yaml -log-level DEBUG
+
+test:
+	go test ./...
+
+test-race:
+	go test -race ./...
+
+test-integration:
+	go test -v -tags=integration ./test/...
+
+clean:
+	rm -rf $(BUILD_DIR)
+	rm -f $(DATA_DIR)/*.db
+	rm -f $(DATA_DIR)/*.db-wal
+	rm -f $(DATA_DIR)/*.db-shm
+	@echo "Cleaned build artifacts"
