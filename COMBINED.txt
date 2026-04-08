@@ -25,10 +25,22 @@ Go-Based Multi-Agent Trading Orchestration Kernel
  │   │   ├── kernel.go                         # Kernel struct: owns all subsystems, Start()/Shutdown()
  │   │   └── config.go                         # KernelConfig loaded from YAML
  │   │
+ │   ├── log/
+ │   │   ├── logger.go                         # Structured JSON logging via slog
+ │   │   ├── context.go                        # Request ID, component tagging
+ │   │   └── logger_test.go                    # Logger tests
+ │   │
  │   ├── eventbus/
  │   │   ├── bus.go                            # EventBus: typed pub/sub over buffered channels
  │   │   ├── types.go                          # All EventType constants + Event struct + payloads
  │   │   └── middleware.go                     # Logging, dead-letter queue
+ │   │
+ │   ├── skills/
+ │   │   ├── registry.go                       # SkillRegistry interface + loader
+ │   │   ├── types.go                          # Skill, SkillType, GateGroup types
+ │   │   ├── gate_mapper.go                    # Gate# → GateGroup mapping, merging logic
+ │   │   ├── validator.go                      # Validates skill combinations
+ │   │   └── skills_test.go                    # Registry tests
  │   │
  │   ├── registry/
  │   │   ├── registry.go                       # AgentRegistry: spawn/kill/list agents at runtime
@@ -116,7 +128,8 @@ Go-Based Multi-Agent Trading Orchestration Kernel
  │
  ├── configs/
  │   ├── kernel.yaml                           # DB path, broker, ports, risk thresholds
- │   └── agents.yaml                           # All agent definitions (type, budget, capabilities)
+ │   ├── agents.yaml                           # All agent definitions (type, budget, capabilities)
+ │   └── agent-skills.yaml                     # Skill definitions, gate constraints, usage rules
  │
  ├── go.mod / go.sum
  └── Makefile
@@ -175,6 +188,63 @@ Go-Based Multi-Agent Trading Orchestration Kernel
      ListAll(limit, offset int) ([]OrderIntent, error)
  }
 
+ SkillRegistry
+
+ type SkillRegistry interface {
+     GetSkills(agentType string) ([]Skill, error)
+     GetSkill(skillID string) (*Skill, error)
+     ValidateCombination(skills []SkillID) error
+     ValidateThesis(thesis *Thesis, agentType string) error
+ }
+
+ ---
+ Skills-Driven Architecture
+
+ DESIGN PRINCIPLE: No hardcoded system prompts. No agent behavior baked into code.
+ All agent capabilities are derived from SkillRegistry at runtime.
+
+ Flow:
+
+ 1. Agent Startup
+    - Agent loads agents.yaml config (specifies which skills it should use)
+    - Agent queries SkillRegistry.GetSkills(agentType)
+    - Agent discovers: scan skills, entry skills, exit skills, constraints
+    - Agent emits EventAgentCapabilityReady with skill_ids
+
+ 2. Brain (Thesis Generation)
+    - Investment advisory agent queries SkillRegistry
+    - Claude prompt includes only the skills available to the agent
+    - Thesis payload includes skill_ids used in generation
+    - No LLM can propose actions outside its assigned skills
+
+ 3. Hands (Validation Pipeline)
+    - Thesis arrives with skill_ids
+    - Hands queries SkillRegistry for each skill
+    - Builds merged GatePath: which gates to run (from all skills' GateGroups)
+    - Merges GateConstraints from all skills
+    - Executes gates 1-12 with skill-specific validation
+    - Each gate validates against Skill.GateConstraints[gateNumber]
+
+ 4. Eyes (Position Monitoring)
+    - Position created with skill_ids
+    - Eyes queries SkillRegistry for exit skills
+    - Applies EyesConstraints from those skills (trailing stop rules, order types)
+    - Exit enforcement determined by skill definitions, not hardcoded
+
+ 5. Governance
+    - Multi-agent conflicts checked at gates 10-12
+    - Governance rules aware of which skills triggered the trade
+    - Can make decisions based on skill type (e.g., "block this scan skill's momentum trades")
+
+ BENEFITS:
+
+ - No code changes to add/modify agent behavior: only update configs/agent-skills.yaml
+ - Brain cannot hallucinate actions: constrained by SkillRegistry
+ - Consistent validation: all agents use same skill definitions
+ - Testable: mock SkillRegistry, verify agent behavior
+ - Observable: every trade tagged with skill_ids that produced it
+ - Swappable: change skills by reconfiguring, not recompiling
+
  ---
  Key Types
 
@@ -192,20 +262,49 @@ Go-Based Multi-Agent Trading Orchestration Kernel
  LOCKDOWN   > 8%               sizing multiplier: 0.0 (no new trades)
  Hysteresis: recovery thresholds are 1% below escalation thresholds.
 
- 12 Hands Gates (sequential, all-or-nothing)
+ Skills & GateGroups
 
- 1.  symbol_valid           — symbol exists in broker universe
- 2.  market_open            — exchange is currently open
- 3.  circuit_breaker        — RiskMode != LOCKDOWN
- 4.  thesis_not_expired     — decayed conviction > 55
- 5.  entry_price_in_zone    — current price within [lower, upper]
- 6.  position_sizer         — computes PlannedQty, validates > 0
- 7.  friction_gate          — haircut_edge > 2 × total_friction
- 8.  buying_power           — PlannedQty × entry ≤ buying power
- 9.  position_cap           — PlannedQty × price ≤ 20% of equity
- 10. sector_cap             — governance: aggregate sector ≤ 40%
- 11. correlation_guard      — governance: no correlated pair > 0.75
- 12. conflict_check         — governance: no same-symbol opposite direction
+ SkillType enum: scan, entry, exit
+ GateGroup enum: validation (gates 1-5), sizing (gate 6), edge (gate 7), capacity (gates 8-9), governance (gates 10-12)
+
+ Skill struct:
+   - ID: unique identifier (e.g., "entry_on_breakout")
+   - Type: SkillType (scan/entry/exit)
+   - GateGroups: which gate groups does this skill pass through?
+   - GateConstraints: map[gateNumber]constraints (enforced by Hands in sequence)
+   - EyesConstraints: exit-specific rules (trailing stop pct, order type, etc.)
+   - SkillConstraints: business logic constraints (min conviction, max volume, etc.)
+   - AllowedAgentTypes: which agent types can use this skill
+
+ Entry skills flow through ALL gates 1-12 with merged constraints.
+ Scan skills: no gates, pre-order data gathering.
+ Exit skills: Eyes-specific rules, not Hands gates.
+
+ 12 Hands Gates (sequential, all-or-nothing, subdivided by GateGroup)
+
+ GateGroup: validation (gates 1-5)
+   1.  symbol_valid           — symbol exists in broker universe
+   2.  market_open            — exchange is currently open
+   3.  circuit_breaker        — RiskMode != LOCKDOWN
+   4.  thesis_not_expired     — decayed conviction > 55
+   5.  entry_price_in_zone    — current price within [lower, upper]
+
+ GateGroup: sizing (gate 6)
+   6.  position_sizer         — computes PlannedQty, validates > 0, applies SizingMultiplier
+
+ GateGroup: edge (gate 7)
+   7.  friction_gate          — haircut_edge > 2 × total_friction
+
+ GateGroup: capacity (gates 8-9)
+   8.  buying_power           — PlannedQty × entry ≤ buying power
+   9.  position_cap           — PlannedQty × price ≤ 20% of equity
+
+ GateGroup: governance (gates 10-12)
+   10. sector_cap             — governance: aggregate sector ≤ 40%
+   11. correlation_guard      — governance: no correlated pair > 0.75
+   12. conflict_check         — governance: no same-symbol opposite direction
+
+ Each skill declares which GateGroups it passes through and supplies constraints for each gate.
 
  Event Types (EventBus catalog)
 
@@ -248,12 +347,19 @@ Go-Based Multi-Agent Trading Orchestration Kernel
    13. Anomalies: mark ghost positions CLOSED, log orphans
    14. Start Eyes monitor goroutine (5-second poll)
 
- Phase 7 — Agent layer
+ Phase 6.5 — Skills Registry (CRITICAL: before agents know their capabilities)
+   14a. Load agent-skills.yaml, populate SkillRegistry in memory
+   14b. Validate all skill definitions (gate constraints, allowed agent types)
+   14c. Validate agent.yaml against available skills (each agent's skills must exist)
+
+ Phase 7 — Agent layer (armed with skills knowledge)
    15. Load agents.yaml, spawn each enabled agent via Registry
-   16. Each agent subscribes to its events on the bus
+   16. Each agent queries SkillRegistry to discover its capabilities
+   17. Agent emits EventAgentCapabilityReady with skill list
+   18. Each agent subscribes only to events needed for its skills
 
  Phase 8 — API
-   17. Start HTTP server
+   19. Start HTTP server
 
  ---
  Eyes Design (critical invariants)
@@ -292,79 +398,196 @@ Go-Based Multi-Agent Trading Orchestration Kernel
 
  Phase 1: Bare Kernel (Week 1)
 
- Goal: Process starts, logs, serves GET /health, shuts down cleanly.
- - cmd/kernel/main.go — signal handling, config load
- - internal/kernel/config.go + kernel.go — boot skeleton
- - internal/eventbus/bus.go + types.go — no-op bus
- - internal/ledger/sqlite.go + migrations
- - internal/api/server.go + handlers.go — GET /health
- - configs/kernel.yaml
+ Goal: Process starts, logs, serves GET /health, shuts down cleanly. Skills Registry interface ready.
 
- Checkpoint: go run ./cmd/kernel starts. curl /health → 200. Ctrl-C shuts down cleanly.
+ Step 1.1: Basic kernel skeleton
+ - cmd/kernel/main.go — signal handling, config load
+ - internal/kernel/config.go + flags.go — YAML config loading
+ - internal/log/logger.go + context.go — structured JSON logging
+ - configs/kernel.yaml
+ - Makefile + .gitignore
+
+ Step 1.2: YAML Configuration System
+ - internal/kernel/config.go — LoadConfig() with validation
+ - Updated cmd/kernel/main.go to use config
+ - internal/kernel/config_test.go — config tests
+
+ Step 1.3: Logging Infrastructure
+ - internal/log/logger.go + context.go — slog-based logging
+ - Request ID, component tagging
+ - internal/log/logger_test.go
+
+ Step 1.4: Ledger Types + Skills Registry Types
+ - internal/ledger/types.go — OrderIntent, OrderStatus enums
+ - internal/ledger/ledger.go — OrderLedger interface
+ - internal/ledger/migrations.sql — SQLite schema
+ - internal/skills/types.go — Skill, SkillType, GateGroup types
+ - internal/skills/registry.go — SkillRegistry interface (load YAML later in Phase 2)
+
+ Step 1.5: EventBus
+ - internal/eventbus/types.go — EventType, Event, payloads
+ - internal/eventbus/bus.go — typed pub/sub implementation
+ - internal/eventbus/middleware.go — logging, dead-letter queue
+ - internal/eventbus/bus_test.go
+
+ Step 1.6: HTTP API Server
+ - internal/api/server.go + handlers.go — GET /health, /version
+ - chi router setup
+
+ Step 1.7: Kernel Orchestrator
+ - internal/kernel/kernel.go — Kernel struct, Start()/Shutdown()
+ - Boot sequence wiring
+
+ Step 1.8+: Integration + Tests
+ - test/integration/phase1_test.go — process lifecycle
+ - cmd/kernel/main.go — full integration
+ - Make all tests pass
+
+ Checkpoint: go run ./cmd/kernel starts. curl /health → 200. Ctrl-C shuts down cleanly. All tests pass with -race.
 
  ---
- Phase 2: Broker + Price Feed + Single Thesis Flow (Week 2)
+ Phase 2: Broker + Price Feed + Skills Registry + Single Thesis Flow (Week 2)
 
- Goal: Submit a thesis via POST /thesis, Hands runs gates 1–5, paper broker fills, ledger records it.
+ Goal: Submit a thesis via POST /thesis. Skills Registry constrains Hands pipeline.
+        Hands runs gates 1–5 with skill-based constraints. Paper broker fills, ledger records it.
+
+ Skills Registry Load
+ - configs/agent-skills.yaml — Define scan, entry, exit skills with gate constraints
+ - internal/skills/registry.go — LoadRegistry() from YAML
+ - internal/skills/gate_mapper.go — Map skills to gate groups, merge constraints
+ - internal/skills/validator.go — Validate skill combinations
+ - internal/skills/skills_test.go
+
+ Broker + Price Feed
  - internal/pricecache/cache.go + feed.go
  - internal/broker/broker.go (interface) + paper/client.go
- - internal/broker/alpaca/client.go
+ - internal/broker/alpaca/client.go (later phases)
+
+ Portfolio + Risk + Circuit
  - internal/portfolio/state.go + positions.go
  - internal/risk/state.go
  - internal/circuit/breaker.go + state.go
- - internal/hands/sizer.go + gates 1–5 in gates.go
+
+ Hands Pipeline (gates 1-5 with skill constraints)
+ - internal/hands/sizer.go — applies SizingMultiplier from circuit
+ - internal/hands/gates.go — gates 1-5, uses GateConstraints from skills
+ - internal/hands/pipeline.go — orchestrates gates with skill definitions
+
+ API
  - internal/api/handlers.go — POST /thesis, GET /ledger, GET /positions
+ - Thesis payload includes skill_ids
 
- Checkpoint: Submit thesis via curl → see it in ledger as SUBMITTED → FILLED.
+ Checkpoint: Submit thesis with skill_ids → Hands validates against SkillRegistry → paper fill.
+             Ledger records thesis with skill_ids. Eyes later uses skill_ids for exit rules.
 
  ---
- Phase 3: Eyes + Crash Recovery (Week 3)
+ Phase 3: Eyes + Crash Recovery + Full Hands Gates (Week 3)
 
- Goal: Eyes fires stop-loss/trailing-stop exits. Kill/restart server, Eyes re-attaches to open positions.
- - internal/eyes/monitor.go — full evaluation loop
- - internal/eyes/trailing.go
- - internal/eyes/reconciler.go
- - internal/hands/gates.go — complete gates 6–12
+ Goal: Eyes fires stop-loss/trailing-stop exits using skill-defined rules.
+        Kill/restart server, Eyes re-attaches to open positions.
+
+ Eyes with Skills Awareness
+ - internal/eyes/monitor.go — polls MONITORING positions
+ - internal/eyes/trailing.go — applies EyesConstraints from exit skills
+ - internal/eyes/reconciler.go — crash recovery
+
+ Complete Hands Gates (6-12) with Skill Constraints
+ - internal/hands/gates.go — complete gates 6-12, merges skill GateConstraints
  - internal/hands/friction.go + edge.go
+ - internal/hands/pipeline.go — orchestrates full 12-gate sequence
 
- Checkpoint: Open paper position → Eyes logs trail updates every 5s → drop paper price below stop → ledger shows EXIT_TRIGGERED → CLOSED. Kill server with open position → restart → Eyes re-attaches.
+ Checkpoint: Open paper position with exit skill → Eyes logs trail updates every 5s
+             → drop paper price below stop → ledger shows EXIT_TRIGGERED → CLOSED.
+             Kill server with open position → restart → Eyes re-attaches with skill rules intact.
 
  ---
- Phase 4: Agent Registry + EventBus + Governance (Week 4)
+ Phase 4: Agent Registry + Skills-Driven Agent Startup + Governance (Week 4)
 
- Goal: Two agents coexist. Governance blocks conflicts and sector breaches.
- - internal/registry/registry.go + types.go + loader.go
- - internal/agents/base/agent.go + lifecycle.go
- - internal/agents/trade_execution/agent.go
- - internal/governance/ — all 4 governance rules
- - internal/risk/allocator.go + budget.go
- - internal/eventbus/middleware.go
- - configs/agents.yaml
+ Goal: Two agents coexist. Each agent discovers its skills from registry. Governance blocks conflicts/sector breaches.
+
+ Agent Registry with Skills Awareness
+ - internal/registry/registry.go — spawn agents, validate skills against SkillRegistry
+ - internal/registry/types.go — AgentConfig must reference valid skills
+ - internal/registry/loader.go — load agents.yaml, cross-check agent skills exist in SkillRegistry
+
+ Agent Base + Lifecycle
+ - internal/agents/base/agent.go — Agent interface, queries SkillRegistry at startup
+ - internal/agents/base/lifecycle.go — Start/Stop with skill discovery
+ - EventAgentCapabilityReady emitted with skill_ids
+
+ Trade Execution Agent
+ - internal/agents/trade_execution/agent.go — subscribes to events for its skills
+
+ Governance (skill-aware)
+ - internal/governance/ — all 4 governance rules, now aware of skill_ids in theses
+ - Gates 10-12 validate against governance skills if any
+
+ Risk Management
+ - internal/risk/allocator.go + budget.go — per-agent budgets
+ - Updated to account for skill-specific risk constraints
+
+ EventBus Middleware
+ - internal/eventbus/middleware.go — logging, skill event filtering
+
+ Configuration
+ - configs/agents.yaml — agents reference skill_ids they should use
+ - configs/agent-skills.yaml — source of truth for all available skills
+
+ API
  - internal/api/handlers.go — GET /agents, POST /agents, DELETE /agents/{id}
+ - GET /agents returns agent skills (from SkillRegistry)
 
- Checkpoint: Two agents running. Submit conflicting theses → EventConflictDetected in logs, one blocked. GET /circuit returns current mode.
+ Checkpoint: Two agents running, each discovered its own skills from registry.
+             Submit theses using different skills → one agent uses skill_ids ["scan_pullback", "entry_breakout"]
+             other uses ["scan_momentum", "entry_rsi"]. Governance blocks conflicts. GET /agents shows skills.
 
  ---
  Phase 5: Brain + Alpha Decay + TradingView Webhook (Week 5)
 
- Goal: Investment advisory agent generates theses via Claude. TradingView webhooks auto-submit signals. Alpha decay expires stale theses.
- - internal/brain/brain.go + prompt.go + decay.go
- - internal/agents/investment_advisory/agent.go
- - internal/api/webhook.go — POST /webhook/{token}
+ Goal: Investment advisory agent generates theses constrained by SkillRegistry.
+        TradingView webhooks auto-submit signals. Alpha decay expires stale theses.
 
- Checkpoint: POST to /webhook with TradingView-format JSON → parsed into Thesis → flows through Hands → paper fill. Call advisory agent → Claude generates thesis with conviction score.
+ Brain with Skills Awareness
+ - internal/brain/brain.go — Claude API client, aware of SkillRegistry
+ - internal/brain/prompt.go — system prompts reference available skills, not hardcoded behavior
+ - internal/brain/decay.go — conviction × e^(-λ×hours)
+
+ Investment Advisory Agent
+ - internal/agents/investment_advisory/agent.go — generates theses using only available skills
+ - Thesis payload includes skill_ids from SkillRegistry
+
+ TradingView Webhook
+ - internal/api/webhook.go — POST /webhook/{token}
+ - Parses TradingView signal, maps to valid skills, creates Thesis with skill_ids
+
+ Checkpoint: POST to /webhook → parsed into Thesis with skill_ids → flows through Hands with skill constraints → paper fill.
+             Advisory agent → Claude generates thesis referencing only available skills → skill_ids included.
 
  ---
  Phase 6: Full Agent Suite + Compliance + Hardening (Week 6)
 
- Goal: All 9 agents running. Compliance enforces wash-sale/PDT. Full audit trail. Kite broker support.
- - Remaining 7 agent implementations
+ Goal: All 9 agents running with full skill configuration. Compliance enforces wash-sale/PDT.
+        Full audit trail. Kite broker support.
+
+ Agent Suite (all 9 agents with skill-driven behavior)
+ - portfolio_mgmt, market_research, risk_mgmt, account_mgmt, compliance, tax_planning, financial_planning
+ - Each agent discovers skills from SkillRegistry at startup
+ - Each agent's behavior is determined by its assigned skills, not hardcoded prompts
+
+ Compliance Engine (skills-aware)
  - internal/compliance/engine.go + rules.go + audit.go
- - internal/broker/kite/client.go
+ - Validation rules check against skill constraints
+
+ Broker Support
+ - internal/broker/kite/client.go — Zerodha Kite Connect
+
+ API Hardening
  - internal/api/middleware.go — auth, rate limiting
  - Paginated GET /ledger, filtered GET /positions
 
- Checkpoint: All 9 agents active. PDT violation attempt → compliance blocks. Audit table has every action. Swap broker config to kite → Kite client routes orders.
+ Checkpoint: All 9 agents active, each running with assigned skills from SkillRegistry.
+             PDT violation attempt → compliance blocks. Audit table has every action with skill_ids.
+             Swap broker config to kite → Kite client routes orders with skill-constrained validation.
 
  ---
  Verification Plan
@@ -397,4 +620,10 @@ Go-Based Multi-Agent Trading Orchestration Kernel
  │ Eyes has no Brain reference                          │ Architecturally impossible to consult LLM before exit fires                  │
  ├──────────────────────────────────────────────────────┼──────────────────────────────────────────────────────────────────────────────┤
  │ One PriceCache writer (feed.go)                      │ Eliminates data races without per-symbol locking                             │
+ ├──────────────────────────────────────────────────────┼──────────────────────────────────────────────────────────────────────────────┤
+ │ Skills Registry: all agent behavior from YAML        │ No hardcoded system prompts; Brain/Hands/Eyes behavior defined via skills    │
+ ├──────────────────────────────────────────────────────┼──────────────────────────────────────────────────────────────────────────────┤
+ │ Skills subdivided by GateGroup                       │ Each skill declares which gates it passes; Hands merges constraints          │
+ ├──────────────────────────────────────────────────────┼──────────────────────────────────────────────────────────────────────────────┤
+ │ Each order/position tagged with skill_ids            │ Complete audit trail: know which skill triggered every action                │
  └──────────────────────────────────────────────────────┴──────────────────────────────────────────────────────────────────────────────┘

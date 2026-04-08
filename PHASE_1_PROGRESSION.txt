@@ -3,8 +3,34 @@ TRADING OPERATING SYSTEM KERNEL — PHASE 1 PROGRESSION
 Project: stockbroker-agent
 Author: Naman Kothari
 Date Started: 2026-04-07
-Current Phase: 1 (Bare Kernel)
-Duration: ~1 week
+Last Updated: 2026-04-09
+Current Phase: 1 (Bare Kernel) — 35% Complete (Steps 1.1-1.4)
+Duration: Week 1 of ~1 week
+================================================================================
+
+MAJOR ARCHITECTURAL UPDATE (2026-04-09):
+
+Introduced SKILLS-DRIVEN ARCHITECTURE to simplify agent behavior management:
+  - Removed hardcoded system prompts; behavior now derived from SkillRegistry at runtime
+  - Every trade now tagged with skill_ids that produced it (scan_skill_ids, entry_skill_ids, exit_skill_ids)
+  - Gates subdivided by GateGroup: validation, sizing, edge, capacity, governance
+  - Each skill declares which gates it passes + constraints per gate
+  - Hands merges GateConstraints from all thesis skills before sequential validation
+  - Eyes uses EyesConstraints from exit skills for position monitoring
+  - Complete audit trail: every action traceable to the skills that triggered it
+
+Files Added/Updated:
+  - internal/skills/types.go — Skill, SkillType, GateGroup, Thesis, GatePath
+  - internal/skills/registry.go — Registry interface + GatePathBuilder
+  - internal/ledger/types.go — OrderIntent now includes scan_skill_ids, entry_skill_ids, exit_skill_ids
+  - COMBINED.txt — Updated with Skills-Driven Architecture detail
+
+Benefits:
+  - No code changes to modify agent behavior: update configs/agent-skills.yaml
+  - Brain cannot hallucinate: constrained by SkillRegistry
+  - Consistent validation: all agents use same skill definitions
+  - Observable: every trade tagged with generating skills
+
 ================================================================================
 
 PROJECT CONTEXT
@@ -486,45 +512,69 @@ Expected Output:
   ...
 
 ================================================================================
-PHASE 1 COMPLETION CHECKLIST
+PHASE 1 COMPLETION CHECKLIST (as of 2026-04-09)
 ================================================================================
 
-Code:
-  [ ] cmd/kernel/main.go          — entry point, signal handling
-  [ ] cmd/kernel/flags.go          — flag parsing
-  [ ] internal/kernel/config.go    — YAML loading
-  [ ] internal/kernel/kernel.go    — orchestrator
-  [ ] internal/log/logger.go       — structured logging
-  [ ] internal/log/context.go      — context helpers
-  [ ] internal/eventbus/types.go   — event type definitions
+COMPLETED (35% of Phase 1):
+
+Step 1.1: Go Project Initialization
+  [✓] cmd/kernel/main.go          — entry point, signal handling + integration with config & logging
+  [✓] cmd/kernel/flags.go          — flag parsing (ConfigPath, LogLevel, Port)
+
+Step 1.2: Configuration System (YAML Loading)
+  [✓] internal/kernel/config.go    — LoadConfig() with 7 validation checks
+  [✓] configs/kernel.yaml          — full template with kernel, risk, eyes, logging sections
+  [✓] internal/kernel/config_test.go — 5 comprehensive tests (success, file not found, invalid port, missing fields)
+
+Step 1.3: Logging Infrastructure
+  [✓] internal/log/logger.go       — structured JSON/text logging via slog (96 lines)
+  [✓] internal/log/context.go      — RequestID + Component tagging (45 lines)
+  [✓] internal/log/logger_test.go  — 8 tests covering JSON, text, log levels, context chaining (124 lines)
+  [✓] Updated cmd/kernel/main.go   — integrates logger, logs all startup + config params
+
+Step 1.4: Ledger Types + Skills Registry Types
+  [✓] internal/ledger/types.go     — OrderIntent, OrderStatus, ExitReason enums + helper methods (167 lines)
+  [✓] internal/ledger/ledger.go    — OrderLedger + AuditLog interfaces (45 lines)
+  [✓] internal/ledger/migrations.sql — SQLite schema with order_intents + audit_log, indices, constraints
+  [✓] internal/ledger/types_test.go — 7 tests for status checks, risk calculations, timestamps
+  [✓] internal/skills/types.go     — Skill, SkillType, GateGroup, Thesis, GatePath types (224 lines)
+  [✓] internal/skills/registry.go  — Registry interface + GatePathBuilder (140 lines)
+  [✓] internal/skills/types_test.go — 6 tests for skill usage, gate constraints, path building
+
+PENDING:
+
+Step 1.5: EventBus (Core Nervous System)
+  [ ] internal/eventbus/types.go   — event type definitions + payloads
   [ ] internal/eventbus/bus.go     — EventBus implementation
-  [ ] internal/eventbus/middleware.go — logging, dead-letter
-  [ ] internal/ledger/types.go     — OrderIntent, OrderStatus
-  [ ] internal/ledger/ledger.go    — OrderLedger interface
-  [ ] internal/ledger/migrations.sql — SQLite schema
-  [ ] internal/api/server.go       — HTTP server setup
+  [ ] internal/eventbus/middleware.go — logging, dead-letter queue
+  [ ] internal/eventbus/bus_test.go — EventBus tests
+
+Step 1.6: HTTP API Server
+  [ ] internal/api/server.go       — HTTP server setup (chi router, lifecycle)
   [ ] internal/api/handlers.go     — /health, /version endpoints
 
-Config:
-  [ ] configs/kernel.yaml          — kernel config template
-  [ ] .gitignore                   — exclude *.db, build/, logs/
+Step 1.7: Kernel Orchestrator
+  [ ] internal/kernel/kernel.go    — Kernel struct, Start()/Shutdown(), boot sequence
 
-Build:
-  [ ] go.mod                       — updated with Phase 1 deps
-  [ ] Makefile                     — build/run/test targets
-  [ ] go.sum                       — dependency lock (generated)
+Step 1.8+: Integration + Build
+  [ ] test/integration/phase1_test.go — process lifecycle test
+  [ ] .gitignore                   — exclude *.db, build/, logs/
+  [ ] Makefile                     — build/run/test targets (if not already present)
 
 Tests:
+  [✓] internal/kernel/config_test.go — 5 tests
+  [✓] internal/log/logger_test.go    — 8 tests
+  [✓] internal/ledger/types_test.go  — 7 tests
+  [✓] internal/skills/types_test.go  — 6 tests
   [ ] internal/eventbus/bus_test.go
-  [ ] internal/kernel/config_test.go
-  [ ] internal/log/logger_test.go
   [ ] internal/api/handlers_test.go
   [ ] test/integration/phase1_test.go
 
 Docs:
-  [ ] README.md                    — Phase 1 quickstart
-  [ ] docs/ARCHITECTURE.md         — high-level design
-  [ ] This file: PHASE_1_PROGRESSION.txt
+  [✓] README.md                    — Phase 1 quickstart (already present)
+  [✓] vision.md                    — high-level design (already present)
+  [ ] docs/ARCHITECTURE.md         — detailed architecture doc (optional for Phase 1)
+  [✓] COMBINED.txt                 — updated with Skills-Driven Architecture
 
 ================================================================================
 PHASE 1 SUCCESS CRITERIA
@@ -555,10 +605,12 @@ Artifacts:
   ✓ logs/ directory (optional, for file-based logs)
 
 Readiness for Phase 2:
-  ✓ EventBus is solid (will not need to rewrite in Phase 2)
-  ✓ Config system is extensible (can add broker config without refactoring)
-  ✓ Ledger interface is ready for SQLite implementation
-  ✓ API server framework is ready for new endpoints
+  ✓ Config system is solid and extensible (can add broker config without refactoring)
+  ✓ Logging is production-ready with JSON structured output + context tagging
+  ✓ Ledger types + schema designed with skill_ids for complete audit trail
+  ✓ Skills Registry interface ready for YAML loader implementation
+  ✓ GatePathBuilder ready for merging skill constraints in Hands pipeline
+  ⏳ EventBus (next: Step 1.5) will complete event infrastructure foundation
 
 ================================================================================
 ESTIMATED TIMELINE

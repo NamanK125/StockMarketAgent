@@ -1,0 +1,16 @@
+kernel:
+  db_path: "./data/ledger.db"
+  broker: "paper"
+  http_port: 8080
+  webhook_token: "change-me-before-production"
+
+risk:
+  max_daily_drawdown_pct: 0.08
+  circuit_hysteresis_pct: 0.01
+
+eyes:
+  poll_interval_seconds: 5
+
+logging:
+  level: "INFO"
+  format: "json"

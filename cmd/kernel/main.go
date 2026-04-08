@@ -2,25 +2,51 @@ package main
 
 import (
 	"context"
-	"flag"
 	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
+
+	"stockbroker-agent/internal/kernel"
+	"stockbroker-agent/internal/log"
 )
 
 func main() {
 	// Parse command-line flags
 	flags := parseFlags()
 
-	// Print startup info
-	fmt.Printf("Starting stockbroker-agent\n")
-	fmt.Printf("  config: %s\n", flags.ConfigPath)
-	fmt.Printf("  log-level: %s\n", flags.LogLevel)
-	fmt.Printf("  port: %d\n", flags.Port)
+	// Load configuration from YAML
+	cfg, err := kernel.LoadConfig(flags.ConfigPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to load config: %v\n", err)
+		os.Exit(1)
+	}
+
+	// Initialize logger with config
+	if err := log.Init(flags.LogLevel, cfg.Logging.Format, os.Stdout); err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to initialize logger: %v\n", err)
+		os.Exit(1)
+	}
+
+	// Create base context with kernel component
+	ctx := log.WithComponent(context.Background(), "kernel")
+
+	// Log startup info
+	log.Info(ctx, "Starting stockbroker-agent",
+		"config", flags.ConfigPath,
+		"log-level", flags.LogLevel,
+		"port", flags.Port)
+
+	// Log loaded config
+	log.Info(ctx, "Loaded config",
+		"db_path", cfg.Kernel.DBPath,
+		"broker", cfg.Kernel.Broker,
+		"http_port", cfg.Kernel.HTTPPort,
+		"max_daily_drawdown_pct", cfg.Risk.MaxDailyDrawdownPct,
+		"poll_interval_seconds", cfg.Eyes.PollIntervalSeconds)
 
 	// Create a context that can be cancelled on signal
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	// Set up signal handling
@@ -29,15 +55,15 @@ func main() {
 
 	go func() {
 		sig := <-sigChan
-		fmt.Printf("\nReceived signal: %v\n", sig)
+		log.Info(ctx, "Received signal", "signal", sig.String())
 		cancel()
 	}()
 
 	// Main loop (placeholder for now)
-	fmt.Println("Kernel running... press Ctrl-C to shutdown")
+	log.Info(ctx, "Kernel running... press Ctrl-C to shutdown")
 	<-ctx.Done()
 
-	fmt.Println("Shutting down gracefully...")
-	fmt.Println("Shutdown complete")
+	log.Info(ctx, "Shutting down gracefully...")
+	log.Info(ctx, "Shutdown complete")
 	os.Exit(0)
 }
