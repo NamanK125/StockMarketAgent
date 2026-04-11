@@ -3,6 +3,7 @@ package kernel
 import (
 	"fmt"
 	"os"
+	"strconv"
 
 	"gopkg.in/yaml.v3"
 )
@@ -12,6 +13,7 @@ type KernelConfig struct {
 		DBPath       string `yaml:"db_path"`
 		Broker       string `yaml:"broker"`
 		HTTPPort     int    `yaml:"http_port"`
+		GRPCPort     int    `yaml:"grpc_port"`
 		WebhookToken string `yaml:"webhook_token"`
 	} `yaml:"kernel"`
 
@@ -91,5 +93,14 @@ func validateConfig(cfg *KernelConfig) error {
 		return fmt.Errorf("config validation: logging.format is required")
 	}
 
+	if cfg.Kernel.GRPCPort <= 0 || cfg.Kernel.GRPCPort > 65535 {
+		return fmt.Errorf("config validation: kernel.grpc_port must be between 1 and 65535, got %d", cfg.Kernel.GRPCPort)
+	}
+
 	return nil
+}
+
+// GRPCAddr returns the gRPC server address.
+func (c *KernelConfig) GRPCAddr() string {
+	return "localhost:" + strconv.Itoa(c.Kernel.GRPCPort)
 }

@@ -2,6 +2,7 @@ kernel:
   db_path: "./data/ledger.db"
   broker: "paper"
   http_port: 8080
+  grpc_port: 9090
   webhook_token: "change-me-before-production"
 
 risk:

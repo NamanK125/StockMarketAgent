@@ -115,7 +115,7 @@ type Thesis struct {
 
 // HasExpired checks if the thesis has expired based on current time.
 func (t *Thesis) HasExpired(currentUnixTime int64) bool {
-	return currentUnixTime > t.ExpiryAtTime
+	return currentUnixTime >= t.ExpiryAtTime
 }
 
 // AllSkillIDs returns a flattened list of all skill IDs (scan, entry, exit).

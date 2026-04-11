@@ -512,10 +512,10 @@ Expected Output:
   ...
 
 ================================================================================
-PHASE 1 COMPLETION CHECKLIST (as of 2026-04-09)
+PHASE 1 COMPLETION CHECKLIST (as of 2026-04-11)
 ================================================================================
 
-COMPLETED (35% of Phase 1):
+COMPLETED (90% of Phase 1 — Steps 1.1-1.8):
 
 Step 1.1: Go Project Initialization
   [✓] cmd/kernel/main.go          — entry point, signal handling + integration with config & logging
@@ -541,25 +541,38 @@ Step 1.4: Ledger Types + Skills Registry Types
   [✓] internal/skills/registry.go  — Registry interface + GatePathBuilder (140 lines)
   [✓] internal/skills/types_test.go — 6 tests for skill usage, gate constraints, path building
 
-PENDING:
-
 Step 1.5: EventBus (Core Nervous System)
-  [ ] internal/eventbus/types.go   — event type definitions + payloads
-  [ ] internal/eventbus/bus.go     — EventBus implementation
-  [ ] internal/eventbus/middleware.go — logging, dead-letter queue
-  [ ] internal/eventbus/bus_test.go — EventBus tests
+  [✓] internal/eventbus/types.go   — event type definitions + payloads
+  [✓] internal/eventbus/bus.go     — EventBus implementation with Publish/Subscribe/Start/Stop
+  [✓] internal/eventbus/middleware.go — logging, dead-letter queue, metrics
+  [✓] internal/eventbus/bus_test.go — EventBus tests (268 lines, comprehensive coverage)
 
-Step 1.6: HTTP API Server
-  [ ] internal/api/server.go       — HTTP server setup (chi router, lifecycle)
-  [ ] internal/api/handlers.go     — /health, /version endpoints
+Step 1.6: gRPC API Server (upgraded from HTTP/chi)
+  [✓] proto/kernel/kernel.proto    — Kernel service with GetVersion, GetStatus, GetStats RPCs
+  [✓] proto/health/health.proto    — Health service with Check and Watch streaming
+  [✓] internal/api/grpc_server.go  — gRPC server implementation with reflection & health checks
+  [✓] generate_proto.sh            — protoc code generation script
+  [✓] go.mod updated               — google.golang.org/grpc v1.80.0, google.golang.org/protobuf v1.36.11
 
-Step 1.7: Kernel Orchestrator
-  [ ] internal/kernel/kernel.go    — Kernel struct, Start()/Shutdown(), boot sequence
+Step 1.7: Kernel Orchestrator (wires everything)
+  [✓] internal/kernel/kernel.go    — Kernel struct, Start()/Shutdown(), full boot sequence (293 lines)
+  [✓] Boot sequence implemented:   — DB → Migrations → EventBus → gRPC Server → all started
+  [✓] Graceful shutdown            — Stops all components in reverse order with timeout
 
-Step 1.8+: Integration + Build
-  [ ] test/integration/phase1_test.go — process lifecycle test
-  [ ] .gitignore                   — exclude *.db, build/, logs/
-  [ ] Makefile                     — build/run/test targets (if not already present)
+Step 1.8: main.go Integration
+  [✓] cmd/kernel/main.go updated   — Create Kernel, Start(), signal handling, graceful Shutdown()
+  [✓] config/kernel.yaml updated   — Added grpc_port: 9090
+  [✓] internal/kernel/config.go    — Added GRPCAddr() helper, grpc_port validation
+
+PENDING (Final Phase 1 items):
+
+Step 1.9: Unit Tests (optional for Phase 1)
+  [ ] internal/api/grpc_handlers_test.go — gRPC endpoint tests
+  [ ] test/integration/phase1_test.go — process lifecycle test (spawn, test /health, shutdown)
+
+Step 1.10: Makefile & Build
+  [ ] Makefile — standardize build/run/test targets
+  [ ] .gitignore — exclude *.db, build/, logs/, data/
 
 Tests:
   [✓] internal/kernel/config_test.go — 5 tests

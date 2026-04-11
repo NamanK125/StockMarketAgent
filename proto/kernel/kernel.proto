@@ -1,0 +1,74 @@
+syntax = "proto3";
+
+package kernel;
+
+option go_package = "stockbroker-agent/internal/api/kernel";
+
+import "google/protobuf/timestamp.proto";
+
+service Kernel {
+  rpc GetVersion(VersionRequest) returns (VersionResponse);
+  rpc GetStatus(StatusRequest) returns (StatusResponse);
+  rpc GetStats(StatsRequest) returns (StatsResponse);
+}
+
+message VersionRequest {}
+
+message VersionResponse {
+  string version = 1;           // Semantic version (0.1.0-phase1)
+  string kernel_version = 2;    // Kernel build version
+  string git_commit = 3;        // Git commit hash (if available)
+  string build_time = 4;        // Build timestamp
+}
+
+message StatusRequest {}
+
+message StatusResponse {
+  enum KernelStatus {
+    UNKNOWN = 0;
+    STARTING = 1;
+    RUNNING = 2;
+    DEGRADED = 3;
+    STOPPING = 4;
+    STOPPED = 5;
+  }
+
+  KernelStatus status = 1;
+  google.protobuf.Timestamp start_time = 2;
+  string uptime_seconds = 3;
+  int64 event_bus_stats_published = 4;
+  int64 event_bus_stats_dropped = 5;
+  int32 event_bus_subscribers = 6;
+  int32 agents_running = 7;
+  string broker_type = 8;
+}
+
+message StatsRequest {}
+
+message StatsResponse {
+  message EventBusStats {
+    uint64 published = 1;
+    uint64 dropped = 2;
+    int32 subscribers = 3;
+    int32 events_in_flight = 4;
+  }
+
+  message PortfolioStats {
+    double total_equity = 1;
+    double cash_balance = 2;
+    double buying_power = 3;
+    double unrealized_pnl = 4;
+  }
+
+  message RiskStats {
+    double daily_drawdown_pct = 1;
+    string circuit_mode = 2;
+    double sizing_multiplier = 3;
+  }
+
+  EventBusStats event_bus = 1;
+  PortfolioStats portfolio = 2;
+  RiskStats risk = 3;
+  int32 open_positions = 4;
+  int32 agents_count = 5;
+}

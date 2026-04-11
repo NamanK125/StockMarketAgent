@@ -15,6 +15,7 @@ func TestLoadConfigSuccess(t *testing.T) {
   db_path: "./data/ledger.db"
   broker: "paper"
   http_port: 8080
+  grpc_port: 9090
   webhook_token: "test-token"
 
 risk:
@@ -89,6 +90,7 @@ func TestLoadConfigInvalidPort(t *testing.T) {
   db_path: "./data/ledger.db"
   broker: "paper"
   http_port: 99999
+  grpc_port: 9090
   webhook_token: "test-token"
 
 risk:
@@ -120,6 +122,7 @@ func TestLoadConfigMissingRequiredField(t *testing.T) {
 	content := `kernel:
   broker: "paper"
   http_port: 8080
+  grpc_port: 9090
   webhook_token: "test-token"
 
 risk:
