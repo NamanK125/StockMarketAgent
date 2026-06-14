@@ -1,0 +1,1305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Stock Market AI OS</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg:        #070b14;
+    --bg2:       #0d1424;
+    --bg3:       #111927;
+    --border:    #1a2540;
+    --text:      #c9d5e8;
+    --text-dim:  #4a5a7a;
+    --accent:    #00d4ff;
+    --green:     #00e676;
+    --red:       #ff5252;
+    --yellow:    #ffd740;
+    --purple:    #ce93d8;
+    --orange:    #ffb74d;
+
+    --c-market:   #00d4ff;
+    --c-research: #5c9eff;
+    --c-sentiment:#ffd740;
+    --c-risk:     #ff7043;
+    --c-strategy: #ce93d8;
+    --c-critic:   #ffb74d;
+    --c-decision: #00e676;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Inter', system-ui, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ── Header ────────────────────────────────── */
+  header {
+    border-bottom: 1px solid var(--border);
+    padding: 14px 32px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--bg2);
+  }
+
+  .logo {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .logo-dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 8px var(--accent);
+    animation: pulse 2s infinite;
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50%       { opacity: 0.4; }
+  }
+
+  .logo h1 {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    color: #fff;
+    text-transform: uppercase;
+  }
+
+  .logo span {
+    color: var(--accent);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    opacity: 0.7;
+  }
+
+  #status-bar {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    color: var(--text-dim);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  #status-bar .dot {
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--text-dim);
+  }
+
+  #status-bar.running .dot {
+    background: var(--accent);
+    box-shadow: 0 0 6px var(--accent);
+    animation: pulse 0.8s infinite;
+  }
+
+  #status-bar.done .dot { background: var(--green); }
+  #status-bar.error .dot { background: var(--red); }
+
+  /* ── Input panel ───────────────────────────── */
+  .input-panel {
+    background: var(--bg2);
+    border-bottom: 1px solid var(--border);
+    padding: 20px 32px;
+    display: flex;
+    gap: 12px;
+    align-items: flex-end;
+    flex-wrap: wrap;
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .field label {
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+  }
+
+  .field input, .field textarea {
+    background: var(--bg3);
+    border: 1px solid var(--border);
+    color: #fff;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 13px;
+    padding: 9px 13px;
+    border-radius: 6px;
+    outline: none;
+    transition: border-color 0.2s;
+  }
+
+  .field input:focus, .field textarea:focus {
+    border-color: var(--accent);
+  }
+
+  .field input { width: 180px; }
+  .field textarea { width: 480px; height: 42px; resize: none; line-height: 1.5; }
+
+  #analyze-btn {
+    background: var(--accent);
+    color: #000;
+    border: none;
+    font-family: 'Inter', sans-serif;
+    font-weight: 700;
+    font-size: 13px;
+    letter-spacing: 0.06em;
+    padding: 10px 28px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: opacity 0.2s, transform 0.1s;
+    height: 42px;
+    white-space: nowrap;
+  }
+
+  #analyze-btn:hover  { opacity: 0.85; }
+  #analyze-btn:active { transform: scale(0.97); }
+  #analyze-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  /* ── Main content ──────────────────────────── */
+  main {
+    flex: 1;
+    padding: 28px 32px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    max-width: 1100px;
+    width: 100%;
+    margin: 0 auto;
+  }
+
+  /* ── Empty state ───────────────────────────── */
+  #empty-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    margin-top: 80px;
+    color: var(--text-dim);
+  }
+
+  #empty-state .big { font-size: 40px; }
+  #empty-state p { font-size: 14px; }
+
+  /* ── Agent card ────────────────────────────── */
+  .agent-card {
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    animation: slideIn 0.3s ease;
+  }
+
+  @keyframes slideIn {
+    from { opacity: 0; transform: translateY(12px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+
+  .agent-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(255,255,255,0.02);
+  }
+
+  .agent-name {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  .agent-badge {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .agent-meta {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    color: var(--text-dim);
+  }
+
+  .agent-content {
+    padding: 14px 16px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12.5px;
+    line-height: 1.7;
+    white-space: pre-wrap;
+    color: var(--text);
+  }
+
+  /* thinking spinner */
+  .thinking {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 14px 16px;
+    color: var(--text-dim);
+    font-size: 12px;
+    font-family: 'JetBrains Mono', monospace;
+  }
+
+  .spinner {
+    width: 14px; height: 14px;
+    border: 2px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+  }
+
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* critic score bar */
+  .score-bar-wrap {
+    padding: 10px 16px 14px;
+    border-top: 1px solid var(--border);
+  }
+
+  .score-row {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    margin-bottom: 6px;
+    font-family: 'JetBrains Mono', monospace;
+  }
+
+  .score-label { color: var(--text-dim); }
+
+  .score-value { font-weight: 600; }
+  .score-value.pass { color: var(--green); }
+  .score-value.fail { color: var(--red); }
+  .score-value.warn { color: var(--yellow); }
+
+  .score-track {
+    height: 5px;
+    background: var(--border);
+    border-radius: 3px;
+    overflow: hidden;
+  }
+
+  .score-fill {
+    height: 100%;
+    border-radius: 3px;
+    transition: width 0.6s ease;
+  }
+
+  /* ── Decision card ─────────────────────────── */
+  .decision-card {
+    border: 1px solid var(--green) !important;
+    box-shadow: 0 0 24px rgba(0,230,118,0.12);
+  }
+
+  .decision-card .agent-card-header {
+    background: rgba(0,230,118,0.06);
+  }
+
+  /* ── Timer badge ───────────────────────────── */
+  .session-footer {
+    display: flex;
+    justify-content: flex-end;
+    padding: 4px 0;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    color: var(--text-dim);
+  }
+
+  /* ── Tool call / result chips ─────────────── */
+  .tool-trace {
+    padding: 6px 16px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .tool-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    padding: 3px 8px;
+    border-radius: 4px;
+    width: fit-content;
+  }
+
+  .tool-chip.call {
+    background: rgba(0,212,255,0.08);
+    border: 1px solid rgba(0,212,255,0.25);
+    color: var(--accent);
+  }
+
+  .tool-chip.result {
+    background: rgba(255,255,255,0.04);
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .tool-chip .tool-icon { font-size: 10px; }
+
+  /* ── Colors per agent ─────────────────────── */
+  .col-market   { color: var(--c-market);   }
+  .col-research { color: var(--c-research); }
+  .col-sentiment{ color: var(--c-sentiment);}
+  .col-risk     { color: var(--c-risk);     }
+  .col-strategy { color: var(--c-strategy); }
+  .col-critic   { color: var(--c-critic);   }
+  .col-decision { color: var(--c-decision); }
+
+  .bg-market    { background: var(--c-market);   }
+  .bg-research  { background: var(--c-research); }
+  .bg-sentiment { background: var(--c-sentiment);}
+  .bg-risk      { background: var(--c-risk);     }
+  .bg-strategy  { background: var(--c-strategy); }
+  .bg-critic    { background: var(--c-critic);   }
+  .bg-decision  { background: var(--c-decision); }
+
+  /* ── Tab nav ───────────────────────────────── */
+  .tab-nav {
+    display: flex;
+    gap: 0;
+    background: var(--bg2);
+    border-bottom: 1px solid var(--border);
+    padding: 0 32px;
+  }
+
+  .tab-btn {
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--text-dim);
+    font-family: 'Inter', sans-serif;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding: 12px 18px;
+    cursor: pointer;
+    transition: color 0.15s, border-color 0.15s;
+    margin-bottom: -1px;
+  }
+
+  .tab-btn:hover { color: var(--text); }
+  .tab-btn.active { color: var(--accent); border-bottom-color: var(--accent); }
+
+  /* ── Presentation tab ──────────────────────── */
+  .pitch {
+    flex: 1;
+    overflow-y: auto;
+    padding: 40px 32px 60px;
+    max-width: 960px;
+    margin: 0 auto;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 48px;
+  }
+
+  .pitch-section { display: flex; flex-direction: column; gap: 20px; }
+
+  .pitch-section-label {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--accent);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .pitch-section-label::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--border);
+  }
+
+  .pitch-section h2 {
+    font-size: 26px;
+    font-weight: 700;
+    color: #fff;
+    line-height: 1.25;
+  }
+
+  .pitch-section p {
+    font-size: 14px;
+    line-height: 1.75;
+    color: var(--text);
+  }
+
+  /* profile card */
+  .profile-card {
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 24px 28px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 24px;
+    flex-wrap: wrap;
+  }
+
+  .profile-left h3 { font-size: 20px; font-weight: 700; color: #fff; }
+  .profile-left .role { font-size: 13px; color: var(--accent); margin-top: 4px; font-weight: 500; }
+  .profile-left .company { font-size: 12px; color: var(--text-dim); margin-top: 2px; }
+
+  .profile-stats {
+    display: flex;
+    gap: 24px;
+    flex-wrap: wrap;
+  }
+
+  .stat {
+    text-align: center;
+  }
+
+  .stat .num {
+    font-size: 22px;
+    font-weight: 700;
+    color: #fff;
+    font-family: 'JetBrains Mono', monospace;
+  }
+
+  .stat .num span { color: var(--accent); }
+  .stat .lbl { font-size: 10px; color: var(--text-dim); margin-top: 2px; letter-spacing: 0.06em; }
+
+  /* skill pills */
+  .pills { display: flex; flex-wrap: wrap; gap: 8px; }
+
+  .pill {
+    font-size: 11px;
+    font-weight: 500;
+    padding: 4px 11px;
+    border-radius: 20px;
+    border: 1px solid var(--border);
+    color: var(--text);
+    background: var(--bg3);
+  }
+
+  .pill.accent { border-color: rgba(0,212,255,0.4); color: var(--accent); background: rgba(0,212,255,0.07); }
+  .pill.green  { border-color: rgba(0,230,118,0.4); color: var(--green);  background: rgba(0,230,118,0.07); }
+  .pill.yellow { border-color: rgba(255,215,64,0.4); color: var(--yellow); background: rgba(255,215,64,0.07); }
+
+  /* agent DAG */
+  .dag {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0;
+    padding: 24px 0;
+  }
+
+  .dag-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    position: relative;
+  }
+
+  .dag-node {
+    background: var(--bg3);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 18px;
+    font-size: 12px;
+    font-weight: 600;
+    text-align: center;
+    min-width: 130px;
+  }
+
+  .dag-node .sub {
+    font-size: 9px;
+    font-weight: 400;
+    color: var(--text-dim);
+    margin-top: 3px;
+    font-family: 'JetBrains Mono', monospace;
+  }
+
+  .dag-arrow {
+    color: var(--text-dim);
+    font-size: 18px;
+    line-height: 1;
+  }
+
+  .dag-arrow.down {
+    display: flex;
+    justify-content: center;
+    color: var(--text-dim);
+    font-size: 18px;
+    padding: 4px 0;
+  }
+
+  .dag-split {
+    display: flex;
+    align-items: flex-start;
+    gap: 4px;
+    color: var(--text-dim);
+    font-size: 11px;
+    padding: 2px 0;
+  }
+
+  .dag-label {
+    font-size: 10px;
+    color: var(--text-dim);
+    text-align: center;
+    font-style: italic;
+    padding: 2px 0;
+  }
+
+  .dag-loop {
+    border: 1px dashed rgba(255,183,77,0.4);
+    border-radius: 10px;
+    padding: 12px 20px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    position: relative;
+  }
+
+  .dag-loop-label {
+    position: absolute;
+    top: -10px;
+    background: var(--bg);
+    padding: 0 8px;
+    font-size: 10px;
+    color: var(--orange);
+    font-family: 'JetBrains Mono', monospace;
+  }
+
+  /* agent grid */
+  .agent-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 14px;
+  }
+
+  .agent-info-card {
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+    border-left-width: 3px;
+  }
+
+  .agent-info-card h4 {
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    margin-bottom: 6px;
+  }
+
+  .agent-info-card p {
+    font-size: 12px;
+    color: var(--text-dim);
+    line-height: 1.6;
+    margin-bottom: 8px;
+  }
+
+  .tool-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+
+  .tool-tag {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    padding: 2px 7px;
+    border-radius: 3px;
+    background: rgba(255,255,255,0.04);
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+  }
+
+  /* principles grid */
+  .principles-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 14px;
+  }
+
+  .principle-card {
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 18px;
+  }
+
+  .principle-card .icon { font-size: 20px; margin-bottom: 10px; }
+
+  .principle-card h4 {
+    font-size: 13px;
+    font-weight: 600;
+    color: #fff;
+    margin-bottom: 8px;
+  }
+
+  .principle-card ul {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .principle-card ul li {
+    font-size: 12px;
+    color: var(--text-dim);
+    padding-left: 12px;
+    position: relative;
+    line-height: 1.5;
+  }
+
+  .principle-card ul li::before {
+    content: '›';
+    position: absolute;
+    left: 0;
+    color: var(--accent);
+  }
+
+  /* impact row */
+  .impact-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 14px;
+  }
+
+  .impact-card {
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 18px;
+    text-align: center;
+  }
+
+  .impact-card .big-num {
+    font-size: 28px;
+    font-weight: 700;
+    font-family: 'JetBrains Mono', monospace;
+    color: var(--accent);
+  }
+
+  .impact-card .big-label {
+    font-size: 11px;
+    color: var(--text-dim);
+    margin-top: 4px;
+    line-height: 1.4;
+  }
+
+  /* callout box */
+  .callout {
+    background: rgba(0,212,255,0.05);
+    border: 1px solid rgba(0,212,255,0.2);
+    border-radius: 8px;
+    padding: 16px 20px;
+    font-size: 13px;
+    line-height: 1.7;
+    color: var(--text);
+  }
+
+  .callout strong { color: #fff; }
+</style>
+</head>
+<body>
+
+<!-- ── Header ──────────────────────────────────────────────────────── -->
+<header>
+  <div class="logo">
+    <div class="logo-dot"></div>
+    <div>
+      <h1>Stock Market AI OS</h1>
+      <span>Multi-Agent Financial Intelligence</span>
+    </div>
+  </div>
+  <div id="status-bar">
+    <div class="dot"></div>
+    <span id="status-text">Ready</span>
+  </div>
+</header>
+
+<!-- ── Tabs ────────────────────────────────────────────────────────── -->
+<div class="tab-nav">
+  <button class="tab-btn active" id="btn-analyze" onclick="showTab('analyze')">Live Demo</button>
+  <button class="tab-btn" id="btn-pitch" onclick="showTab('pitch')">Presentation</button>
+</div>
+
+<!-- ── Analyze tab wrapper ────────────────────────────────────────── -->
+<div id="tab-analyze">
+
+<!-- ── Input ───────────────────────────────────────────────────────── -->
+<div class="input-panel">
+  <div class="field">
+    <label>Ticker(s)</label>
+    <input id="tickers" type="text" value="NVDA" placeholder="NVDA, AAPL, TSLA">
+  </div>
+  <div class="field">
+    <label>Query</label>
+    <textarea id="query" placeholder="Analyze NVDA and give me a swing trade recommendation">Analyze NVDA and give me a swing trade recommendation for the next 2 weeks</textarea>
+  </div>
+  <button id="analyze-btn" onclick="analyze()">ANALYZE ▶</button>
+  <div id="stats-bar" style="
+    font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--text-dim);
+    display:flex;gap:20px;align-items:center;margin-left:auto;flex-wrap:wrap;
+  "></div>
+</div>
+
+<!-- ── Main ────────────────────────────────────────────────────────── -->
+<main>
+  <div id="empty-state">
+    <div class="big">◈</div>
+    <p>Enter a ticker and query to start a reasoning session</p>
+  </div>
+  <div id="cards-container"></div>
+</main>
+
+</div><!-- #tab-analyze -->
+
+<!-- ── Presentation tab ───────────────────────────────────────────── -->
+<div id="tab-pitch" style="display:none; flex:1; overflow-y:auto;">
+  <div class="pitch">
+
+    <!-- ①  Introduction -->
+    <div class="pitch-section">
+      <div class="pitch-section-label">01 — Introduction · 2 min</div>
+      <h2>Naman Kothari — AI Systems Engineer</h2>
+
+      <div class="profile-card">
+        <div class="profile-left">
+          <h3>Naman Kothari</h3>
+          <div class="role">AI Systems Engineer</div>
+          <div class="company">Mihup Communications · Bengaluru · June 2025 – Present</div>
+          <div class="company" style="margin-top:4px">BITS Pilani, Hyderabad · B.E. ECE · CGPA 8.23</div>
+        </div>
+        <div class="profile-stats">
+          <div class="stat"><div class="num">3.4<span>×</span></div><div class="lbl">RAG accuracy lift<br>25% → 85%</div></div>
+          <div class="stat"><div class="num">70<span>%</span></div><div class="lbl">inference cost<br>reduction (vLLM)</div></div>
+          <div class="stat"><div class="num">30<span>k+</span></div><div class="lbl">queries/day<br>99.8% uptime</div></div>
+          <div class="stat"><div class="num">50<span>+</span></div><div class="lbl">tools orchestrated<br>via MCP layer</div></div>
+        </div>
+      </div>
+
+      <div class="pills">
+        <span class="pill accent">Multi-Agent Orchestration</span>
+        <span class="pill accent">LLM Inference (vLLM)</span>
+        <span class="pill accent">Agentic RAG</span>
+        <span class="pill accent">Tool Orchestration</span>
+        <span class="pill green">Go · gRPC · Distributed Systems</span>
+        <span class="pill green">PostgreSQL · pgvector · Neo4j</span>
+        <span class="pill yellow">LLM-as-Judge Evaluation</span>
+        <span class="pill yellow">Trajectory-Based Metrics</span>
+      </div>
+
+      <div class="callout">
+        <strong>What I do:</strong> I build production-grade agentic AI systems — not demos, not notebooks.
+        At Mihup I architected <strong>AVA</strong>, a hierarchical voice agent spanning 10+ domain agents handling
+        real-time automotive workflows. I've shipped evaluation frameworks, inference pipelines, knowledge-graph RAG,
+        and high-throughput Go backends — all in production, all measured.
+      </div>
+    </div>
+
+    <!-- ②  Live Demo -->
+    <div class="pitch-section">
+      <div class="pitch-section-label">02 — Live Demo: Stock Market AI OS · 5 min</div>
+      <h2>Multi-Agent Financial Intelligence System</h2>
+
+      <p><strong style="color:#fff">Problem →</strong> Financial reasoning requires multi-hop, multi-source analysis — price action, fundamentals, sentiment, technicals, and risk all at once. A single LLM call can't do it reliably or auditably.</p>
+      <p style="margin-top:8px"><strong style="color:#fff">Solution →</strong> A LangGraph state-machine orchestrating 6 specialized ReAct agents, each autonomously selecting and calling tools, with a self-critique loop that enforces quality before a final decision is emitted.</p>
+      <p style="margin-top:8px"><strong style="color:#fff">Outcome →</strong> Live market analysis in ~25s — fully observable, with every tool call, intermediate result, and critic score visible in real time.</p>
+
+      <!-- Agent DAG -->
+      <div style="background:var(--bg2);border:1px solid var(--border);border-radius:12px;padding:28px 20px;">
+        <div style="font-size:10px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:var(--text-dim);margin-bottom:20px;text-align:center;">Orchestration DAG (LangGraph)</div>
+        <div class="dag">
+          <div class="dag-row">
+            <div class="dag-node" style="border-color:#1a2540;color:var(--text-dim);">START<div class="sub">user query + tickers</div></div>
+          </div>
+          <div class="dag-arrow down">↓ parallel fanout</div>
+          <div class="dag-row" style="gap:40px;">
+            <div class="dag-node" style="border-color:var(--c-research);color:var(--c-research);">Research Agent<div class="sub">get_quote · get_fundamentals<br>get_analyst_targets · get_news</div></div>
+            <div class="dag-node" style="border-color:var(--c-sentiment);color:var(--c-sentiment);">Sentiment Agent<div class="sub">get_news · get_quote<br>search_memory</div></div>
+          </div>
+          <div class="dag-arrow down">↓ both feed into</div>
+          <div class="dag-row">
+            <div class="dag-node" style="border-color:var(--c-risk);color:var(--c-risk);">Risk Agent<div class="sub">compute_technicals · get_price_history<br>get_fundamentals</div></div>
+          </div>
+          <div class="dag-arrow down">↓</div>
+          <div class="dag-loop">
+            <div class="dag-loop-label">self-critique loop · max 3×</div>
+            <div class="dag-row">
+              <div class="dag-node" style="border-color:var(--c-strategy);color:var(--c-strategy);">Strategy Agent<div class="sub">compute_technicals · search_memory</div></div>
+            </div>
+            <div class="dag-arrow down">↓ scored on 4 dimensions</div>
+            <div class="dag-row">
+              <div class="dag-node" style="border-color:var(--c-critic);color:var(--c-critic);">Critic Agent<div class="sub">evidence · coherence · risk · edge<br>pass ≥ 7.0 / 10</div></div>
+            </div>
+          </div>
+          <div class="dag-arrow down">↓ score ≥ 7.0</div>
+          <div class="dag-row">
+            <div class="dag-node" style="border-color:var(--c-decision);color:var(--c-decision);">PM / Decision Agent<div class="sub">store_memory · final call</div></div>
+          </div>
+          <div class="dag-arrow down">↓</div>
+          <div class="dag-row">
+            <div class="dag-node" style="border-color:#1a2540;color:var(--green);">DECISION EMITTED<div class="sub">action · confidence · position size · risks</div></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Agent cards -->
+      <div class="agent-grid">
+        <div class="agent-info-card" style="border-left-color:var(--c-research);">
+          <h4 style="color:var(--c-research);">Research Agent</h4>
+          <p>Deep fundamental analysis — fetches live price, financials, analyst targets. Synthesizes a research brief with catalysts and risks.</p>
+          <div class="tool-tags">
+            <span class="tool-tag">get_quote</span><span class="tool-tag">get_fundamentals</span><span class="tool-tag">get_analyst_targets</span><span class="tool-tag">get_news</span><span class="tool-tag">search_memory</span>
+          </div>
+        </div>
+        <div class="agent-info-card" style="border-left-color:var(--c-sentiment);">
+          <h4 style="color:var(--c-sentiment);">Sentiment Agent</h4>
+          <p>News-driven sentiment scoring [-1, +1]. Detects divergence between price action and fundamental narrative.</p>
+          <div class="tool-tags">
+            <span class="tool-tag">get_news</span><span class="tool-tag">get_quote</span><span class="tool-tag">search_memory</span>
+          </div>
+        </div>
+        <div class="agent-info-card" style="border-left-color:var(--c-risk);">
+          <h4 style="color:var(--c-risk);">Risk Agent</h4>
+          <p>Quantitative risk assessment via RSI, MACD, Bollinger Bands. Outputs max drawdown estimate and position sizing.</p>
+          <div class="tool-tags">
+            <span class="tool-tag">compute_technicals</span><span class="tool-tag">get_price_history</span><span class="tool-tag">get_fundamentals</span>
+          </div>
+        </div>
+        <div class="agent-info-card" style="border-left-color:var(--c-strategy);">
+          <h4 style="color:var(--c-strategy);">Strategy Agent</h4>
+          <p>Proposes a concrete trade: action, entry, target, stop-loss, thesis, edge, and invalidation condition.</p>
+          <div class="tool-tags">
+            <span class="tool-tag">compute_technicals</span><span class="tool-tag">get_price_history</span><span class="tool-tag">search_memory</span>
+          </div>
+        </div>
+        <div class="agent-info-card" style="border-left-color:var(--c-critic);">
+          <h4 style="color:var(--c-critic);">Critic Agent</h4>
+          <p>Adversarial rubric scoring on evidence, coherence, risk coverage, and edge clarity. Loops back if score &lt; 7/10. Hard cap: 3 iterations.</p>
+          <div class="tool-tags">
+            <span class="tool-tag">structured rubric</span><span class="tool-tag">no tools — pure reasoning</span>
+          </div>
+        </div>
+        <div class="agent-info-card" style="border-left-color:var(--c-decision);">
+          <h4 style="color:var(--c-decision);">PM / Decision Agent</h4>
+          <p>Reconciles all inputs into a final decision with confidence %, position size, key risks, and review trigger.</p>
+          <div class="tool-tags">
+            <span class="tool-tag">store_memory</span><span class="tool-tag">search_memory</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Key engineering calls -->
+      <div class="impact-row">
+        <div class="impact-card"><div class="big-num">ReAct</div><div class="big-label">Loop per agent<br>reason → act → observe</div></div>
+        <div class="impact-card"><div class="big-num">SSE</div><div class="big-label">Tool calls stream<br>to browser live</div></div>
+        <div class="impact-card"><div class="big-num">XML</div><div class="big-label">Custom tool-call parser<br>for Qwen3 chat template</div></div>
+        <div class="impact-card"><div class="big-num">vLLM</div><div class="big-label">Qwen3.6-35B AWQ<br>on-prem · no API cost</div></div>
+      </div>
+    </div>
+
+    <!-- ③  Role Fit -->
+    <div class="pitch-section">
+      <div class="pitch-section-label">03 — Role Fit & Execution Plan · 5 min</div>
+      <h2>How I build production-grade AI systems</h2>
+
+      <div class="callout">
+        I've shipped this exact stack in production — not as a side project. At Mihup I took a voice agent from
+        <strong>25% → 85% task resolution</strong>, cut inference costs by <strong>70%</strong> with vLLM,
+        and built the evaluation framework that proved it. I know what breaks in production because I've
+        debugged it at 3am.
+      </div>
+
+      <div class="principles-grid">
+        <div class="principle-card">
+          <div class="icon">🏗️</div>
+          <h4>Agent Architecture</h4>
+          <ul>
+            <li>Agents as typed state machines, not prompt chains</li>
+            <li>Separate agents for separate concerns — no monolith</li>
+            <li>Tool whitelists per agent, not a shared pool</li>
+            <li>Budget controls: token cap, tool-call cap, iteration cap</li>
+            <li>Hierarchical when needed (orchestrator → sub-agents)</li>
+          </ul>
+        </div>
+        <div class="principle-card">
+          <div class="icon">📈</div>
+          <h4>Scalability & Reliability</h4>
+          <ul>
+            <li>Worker pool + bounded queue (built this at Mihup: 9 workers, batch 13)</li>
+            <li>Backpressure-aware — never let the queue grow unbounded</li>
+            <li>vLLM for inference: batching, quantization, P95 latency first</li>
+            <li>gRPC for low-latency internal calls; HTTP/SSE for browser</li>
+            <li>Graceful degradation on LLM failure, not hard crash</li>
+          </ul>
+        </div>
+        <div class="principle-card">
+          <div class="icon">🔬</div>
+          <h4>Evaluation & Iteration</h4>
+          <ul>
+            <li>Define the eval before building the agent</li>
+            <li>Trajectory-based: score the reasoning path, not just output</li>
+            <li>LLM-as-Judge + deterministic metrics (BLEU, BERTScore)</li>
+            <li>Regression suite gates every prompt change</li>
+            <li>Observability: every call, token, latency tracked (pgvector backend)</li>
+          </ul>
+        </div>
+        <div class="principle-card">
+          <div class="icon">🎯</div>
+          <h4>Business → AI Translation</h4>
+          <ul>
+            <li>Map the human expert's reasoning process first</li>
+            <li>Identify where LLM adds value vs. where it adds variance</li>
+            <li>Ship a walking skeleton early — one agent, one tool, real data</li>
+            <li>Quantify "better" before starting, not after</li>
+            <li>Instrument everything from day one — no retrofitting observability</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- What I'd do in this role -->
+      <div style="background:var(--bg2);border:1px solid var(--border);border-radius:12px;padding:24px 28px;">
+        <div style="font-size:10px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:var(--text-dim);margin-bottom:16px;">30 / 60 / 90 Day Plan</div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:20px;flex-wrap:wrap;">
+          <div>
+            <div style="font-size:11px;font-weight:700;color:var(--accent);margin-bottom:10px;">Days 1–30</div>
+            <ul style="list-style:none;display:flex;flex-direction:column;gap:7px;">
+              <li style="font-size:12px;color:var(--text-dim);padding-left:12px;position:relative;line-height:1.5;"><span style="position:absolute;left:0;color:var(--accent)">›</span>Deep-dive existing systems — read code, trace failures, understand bottlenecks</li>
+              <li style="font-size:12px;color:var(--text-dim);padding-left:12px;position:relative;line-height:1.5;"><span style="position:absolute;left:0;color:var(--accent)">›</span>Ship one small, high-signal improvement to earn trust and context</li>
+              <li style="font-size:12px;color:var(--text-dim);padding-left:12px;position:relative;line-height:1.5;"><span style="position:absolute;left:0;color:var(--accent)">›</span>Identify the biggest eval gap — where is production quality unmeasured?</li>
+            </ul>
+          </div>
+          <div>
+            <div style="font-size:11px;font-weight:700;color:var(--accent);margin-bottom:10px;">Days 31–60</div>
+            <ul style="list-style:none;display:flex;flex-direction:column;gap:7px;">
+              <li style="font-size:12px;color:var(--text-dim);padding-left:12px;position:relative;line-height:1.5;"><span style="position:absolute;left:0;color:var(--accent)">›</span>Own one agent or pipeline end-to-end — design, build, eval, deploy</li>
+              <li style="font-size:12px;color:var(--text-dim);padding-left:12px;position:relative;line-height:1.5;"><span style="position:absolute;left:0;color:var(--accent)">›</span>Instrument the thing that isn't being measured and bring data to decisions</li>
+              <li style="font-size:12px;color:var(--text-dim);padding-left:12px;position:relative;line-height:1.5;"><span style="position:absolute;left:0;color:var(--accent)">›</span>Propose architecture improvements with tradeoffs documented</li>
+            </ul>
+          </div>
+          <div>
+            <div style="font-size:11px;font-weight:700;color:var(--accent);margin-bottom:10px;">Days 61–90</div>
+            <ul style="list-style:none;display:flex;flex-direction:column;gap:7px;">
+              <li style="font-size:12px;color:var(--text-dim);padding-left:12px;position:relative;line-height:1.5;"><span style="position:absolute;left:0;color:var(--accent)">›</span>Drive a measurable quality improvement with before/after numbers</li>
+              <li style="font-size:12px;color:var(--text-dim);padding-left:12px;position:relative;line-height:1.5;"><span style="position:absolute;left:0;color:var(--accent)">›</span>Establish evaluation patterns the team can reuse</li>
+              <li style="font-size:12px;color:var(--text-dim);padding-left:12px;position:relative;line-height:1.5;"><span style="position:absolute;left:0;color:var(--accent)">›</span>Be the person others come to for "how do we make this agent better?"</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div><!-- .pitch -->
+</div><!-- #tab-pitch -->
+
+<script>
+// ── Tab switching ─────────────────────────────────────────────────────────────
+function showTab(name) {
+  document.getElementById('tab-analyze').style.display = name === 'analyze' ? 'flex' : 'none';
+  document.getElementById('tab-pitch').style.display   = name === 'pitch'   ? 'flex' : 'none';
+  document.getElementById('btn-analyze').classList.toggle('active', name === 'analyze');
+  document.getElementById('btn-pitch').classList.toggle('active',   name === 'pitch');
+}
+// default: analyze tab uses flex column (body already does that)
+document.getElementById('tab-analyze').style.display = 'contents';
+
+// ── Session stats ─────────────────────────────────────────────────────────────
+const stats = { toolCalls: 0, llmCalls: 0, tokensIn: 0, tokensOut: 0 };
+
+function resetStats() {
+  stats.toolCalls = stats.llmCalls = stats.tokensIn = stats.tokensOut = 0;
+  renderStats();
+}
+
+function renderStats() {
+  const el = document.getElementById('stats-bar');
+  if (!el) return;
+  const total = stats.tokensIn + stats.tokensOut;
+  el.innerHTML = `
+    <span>⚡ <b>${stats.toolCalls}</b> tool calls</span>
+    <span>🤖 <b>${stats.llmCalls}</b> LLM calls</span>
+    <span>🔤 <b>${stats.tokensIn.toLocaleString()}</b> in / <b>${stats.tokensOut.toLocaleString()}</b> out</span>
+    <span style="color:var(--accent)">Σ <b>${total.toLocaleString()}</b> tokens</span>
+  `;
+}
+
+// ── Agent meta ────────────────────────────────────────────────────────────────
+const AGENT_META = {
+  research:  { label: 'Research Agent',  cls: 'research' },
+  sentiment: { label: 'Sentiment Agent', cls: 'sentiment' },
+  risk:      { label: 'Risk Agent',      cls: 'risk' },
+  strategy:  { label: 'Strategy Agent',  cls: 'strategy' },
+  critic:    { label: 'Critic Agent',    cls: 'critic' },
+  decision:  { label: 'PM / Decision',   cls: 'decision' },
+};
+
+const openCards = {};
+let currentSpinner = null;
+
+function setStatus(state, text) {
+  const bar = document.getElementById('status-bar');
+  bar.className = state;
+  document.getElementById('status-text').textContent = text;
+}
+
+function clearCards() {
+  document.getElementById('cards-container').innerHTML = '';
+  document.getElementById('empty-state').style.display = 'none';
+  currentSpinner = null;
+  resetStats();
+}
+
+function addSpinner(node) {
+  removeSpinner();
+  const meta = AGENT_META[node] || { label: node, cls: 'research' };
+  const div = document.createElement('div');
+  div.id = 'spinner-card';
+  div.className = 'agent-card';
+  div.innerHTML = `
+    <div class="agent-card-header">
+      <div class="agent-name">
+        <div class="agent-badge bg-${meta.cls}"></div>
+        <span class="col-${meta.cls}">${meta.label}</span>
+      </div>
+    </div>
+    <div class="thinking">
+      <div class="spinner"></div>
+      <span>Reasoning…</span>
+    </div>
+    <div class="tool-trace" id="trace-${node}"></div>`;
+  document.getElementById('cards-container').appendChild(div);
+  openCards[node] = div;
+  div.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function addToolChip(node, type, tool, detail) {
+  // find the active trace container (spinner card or just appended)
+  let trace = document.getElementById(`trace-${node}`);
+  if (!trace && openCards[node]) {
+    trace = openCards[node].querySelector('.tool-trace');
+  }
+  if (!trace) return;
+
+  const chip = document.createElement('div');
+  chip.className = `tool-chip ${type}`;
+  if (type === 'call') {
+    const argsStr = typeof detail === 'object' ? Object.entries(detail).map(([k,v])=>`${k}=${v}`).join(', ') : detail;
+    chip.innerHTML = `<span class="tool-icon">⚡</span><strong>${tool}</strong>(${escHtml(argsStr)})`;
+  } else {
+    const preview = typeof detail === 'string' ? detail.slice(0, 120) : JSON.stringify(detail).slice(0, 120);
+    chip.innerHTML = `<span class="tool-icon">↩</span>${escHtml(preview)}`;
+  }
+  trace.appendChild(chip);
+  chip.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function removeSpinner() {
+  const s = document.getElementById('spinner-card');
+  if (s) s.remove();
+}
+
+function scoreColor(score) {
+  if (score >= 7) return 'pass';
+  if (score >= 5) return 'warn';
+  return 'fail';
+}
+
+function scoreFillColor(score) {
+  if (score >= 7) return '#00e676';
+  if (score >= 5) return '#ffd740';
+  return '#ff5252';
+}
+
+function addCard(event) {
+  removeSpinner();
+
+  const node = event.node;
+  const meta = AGENT_META[node] || { label: node, cls: 'market' };
+  const isDecision = node === 'decision';
+
+  const card = document.createElement('div');
+  card.className = 'agent-card' + (isDecision ? ' decision-card' : '');
+
+  const metaText = event.tokens ? event.tokens : '';
+  const iterText = event.iteration ? `  iter ${event.iteration}` : '';
+
+  let scoreHtml = '';
+  if (node === 'critic' && event.score !== undefined) {
+    const sc = event.score;
+    const cls = scoreColor(sc);
+    const fill = scoreFillColor(sc);
+    const pct = Math.round(sc * 10);
+    scoreHtml = `
+      <div class="score-bar-wrap">
+        <div class="score-row">
+          <span class="score-label">CRITIC SCORE${iterText}</span>
+          <span class="score-value ${cls}">${sc.toFixed(1)} / 10  ${sc >= 7 ? '✓ PASS' : '✗ REVISE'}</span>
+        </div>
+        <div class="score-track">
+          <div class="score-fill" style="width:${pct}%; background:${fill}"></div>
+        </div>
+      </div>`;
+  }
+
+  card.innerHTML = `
+    <div class="agent-card-header">
+      <div class="agent-name">
+        <div class="agent-badge bg-${meta.cls}"></div>
+        <span class="col-${meta.cls}">${meta.label}</span>
+      </div>
+      <span class="agent-meta">${metaText}</span>
+    </div>
+    <div class="agent-content">${escHtml(event.content || '')}</div>
+    ${scoreHtml}`;
+
+  document.getElementById('cards-container').appendChild(card);
+  card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function addFooter(elapsed) {
+  const div = document.createElement('div');
+  div.className = 'session-footer';
+  div.textContent = `Session complete — ${elapsed}s`;
+  document.getElementById('cards-container').appendChild(div);
+}
+
+function escHtml(str) {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+async function analyze() {
+  const tickersRaw = document.getElementById('tickers').value.trim();
+  const query = document.getElementById('query').value.trim();
+  if (!tickersRaw || !query) return;
+
+  const tickers = tickersRaw.split(',').map(t => t.trim().toUpperCase()).filter(Boolean);
+  const btn = document.getElementById('analyze-btn');
+
+  btn.disabled = true;
+  btn.textContent = 'RUNNING…';
+  clearCards();
+  setStatus('running', `Analyzing ${tickers.join(', ')}…`);
+
+  // show spinner for first agent
+  addSpinner('fetch_market_data');
+
+  try {
+    const resp = await fetch('/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tickers, query }),
+    });
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop(); // keep incomplete line
+
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue;
+        let event;
+        try { event = JSON.parse(line.slice(6)); } catch { continue; }
+
+        if (event.error) {
+          removeSpinner();
+          setStatus('error', 'Error: ' + event.error.slice(0, 200));
+          break;
+        }
+
+        if (event.done) {
+          removeSpinner();
+          addFooter(event.elapsed);
+          setStatus('done', `Done in ${event.elapsed}s`);
+          break;
+        }
+
+        // tool call / result — append to active card
+        if (event.type === 'tool_call') {
+          stats.toolCalls++; renderStats();
+          addToolChip(event.node, 'call', event.tool, event.args);
+          setStatus('running', `${AGENT_META[event.node]?.label || event.node} → ${event.tool}()`);
+          continue;
+        }
+        if (event.type === 'tool_result') {
+          addToolChip(event.node, 'result', event.tool, event.result);
+          continue;
+        }
+
+        // parse token counts from agent output events
+        if (event.tokens) {
+          stats.llmCalls++;
+          const m = event.tokens.match(/(\d+)in\/(\d+)out/);
+          if (m) { stats.tokensIn += +m[1]; stats.tokensOut += +m[2]; }
+          renderStats();
+        }
+
+        // completed agent output
+        addCard(event);
+        delete openCards[event.node];
+
+        const nodeOrder = ['research','sentiment','risk','strategy','critic','decision'];
+        const idx = nodeOrder.indexOf(event.node);
+        if (idx !== -1 && idx < nodeOrder.length - 1) {
+          const nextNode = event.node === 'critic' && event.score < 7 ? 'strategy' : nodeOrder[idx + 1];
+          // don't add duplicate spinner if two parallel nodes (research + sentiment)
+          if (!document.getElementById('spinner-card')) addSpinner(nextNode);
+        }
+      }
+    }
+  } catch (err) {
+    removeSpinner();
+    setStatus('error', err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'ANALYZE ▶';
+  }
+}
+
+// allow Enter in query field
+document.getElementById('query').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) analyze();
+});
+</script>
+</body>
+</html>
